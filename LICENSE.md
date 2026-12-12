@@ -1,4 +1,4 @@
-Required Notice: Copyright Contextual, Inc. (https://agentrq.com)
+Required Notice: Copyright Contextual, Inc. (http://agentrq.com)
 
 # PolyForm Noncommercial License 1.0.0
 

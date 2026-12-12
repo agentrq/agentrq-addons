@@ -8,4 +8,4 @@ Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md):
 free for any noncommercial purpose. For commercial use, contact
 [Contextual, Inc.](https://agentrq.com) for a commercial license.
 
-Required Notice: Copyright Contextual, Inc. (https://agentrq.com)
+Required Notice: Copyright Contextual, Inc. (http://agentrq.com)
