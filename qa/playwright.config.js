@@ -30,6 +30,7 @@ const addOns = {
   AGENTRQ_PROJECTS_ENABLED: 'true',
   // Low, so team-projects.spec.js reaches a team's project cap.
   AGENTRQ_PROJECTS_MAX_PER_TEAM: '8',
+  AGENTRQ_WEBHOOKS_ENABLED: 'true',
 }
 
 export default {

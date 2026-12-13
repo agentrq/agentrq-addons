@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
+	"github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
@@ -35,7 +36,7 @@ const block = "webhooks"
 // on its own network; loopback is refused either way. licenseKey is the
 // commercial license's key, which an admin may also paste on the config
 // page: without one, the add-on runs for noncommercial use.
-const defaults = `enabled: false
+const defaults = `enabled: ${AGENTRQ_WEBHOOKS_ENABLED:false}
 allowPrivateNetworks: ${AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS:false}
 licenseKey: ${AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY:}
 `
@@ -176,7 +177,11 @@ func build(h addon.Host) (addon.Parts, error) {
 	})
 	return addon.Parts{
 		Routes: handler.Routes(ctrl, h.UserID),
-		Start:  ctrl.Start,
+		// The supervisor's only: a workspace's agent never manages where
+		// its events go.
+		SupervisorTools:        []addon.Tool{webhookmcp.Tool(ctrl)},
+		SupervisorInstructions: webhookmcp.Instructions,
+		Start:                  ctrl.Start,
 		Stop: func(ctx context.Context) error {
 			return stop(ctx, ctrl, queue)
 		},

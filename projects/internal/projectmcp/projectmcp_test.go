@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -531,5 +534,42 @@ func TestAKeyTwoTeamsUse(t *testing.T) {
 	g.ok(t, alice, "issue", "search", map[string]any{"q": "ENG-1", "teamId": id62(ops)})
 	if g.issues.search.TeamID != ops {
 		t.Errorf("ops' ENG-1 searched: %+v", g.issues.search)
+	}
+}
+
+// The supervisor skill's copies in the pinned agentrq: its plugins' and the
+// server's own.
+var supervisorSkills = []string{
+	"plugins/claude/agentrq/skills/agentrq",
+	"plugins/claude/agentrq-custom-supervisor/skills/agentrq",
+	"plugins/cursor/agentrq/skills/agentrq",
+	"backend/internal/handler/coremcp/skills/agentrq",
+}
+
+// The plugins agentrq publishes teach agents these tools from a copy of
+// their references, under references/pro/, which must stay the tools' own
+// word for word. Before the pinned agentrq has any copy, there is nothing to
+// hold.
+func TestPluginsCopyTheReferences(t *testing.T) {
+	refs := map[string]string{"project.md": projectReference, "issue.md": issueReference}
+	var found, want int
+	for _, dir := range supervisorSkills {
+		for name, ref := range refs {
+			want++
+			b, err := os.ReadFile(filepath.Join("../../../agentrq", dir, "references/pro", name))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			found++
+			if err != nil || string(b) != ref {
+				t.Errorf("%s/references/pro/%s is not the tool's reference (%v): copy projects/internal/projectmcp/references/%s there", dir, name, err, name)
+			}
+		}
+	}
+	if found == 0 {
+		t.Skip("the pinned agentrq's plugins have no copy of the references yet")
+	}
+	if found != want {
+		t.Errorf("%d of the %d references are copied into the supervisor skills", found, want)
 	}
 }
