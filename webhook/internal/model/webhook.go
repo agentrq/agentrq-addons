@@ -55,7 +55,8 @@ type WebhookDelivery struct {
 	// EventType is the event's code in the webhook package's catalog.
 	EventType int16 `gorm:"not null"`
 	// Status is the last attempt's HTTP status, WebhookDeliveryNotSent before
-	// one, or WebhookDeliveryNoAnswer when there was no answer.
+	// one, WebhookDeliveryNoAnswer when there was no answer, or
+	// WebhookDeliverySkipped when its webhook was off by its turn.
 	Status    int16     `gorm:"not null"`
 	CreatedAt time.Time `gorm:"not null;index:idx_addon_webhook_webhook_deliveries_created_at"`
 }
@@ -64,7 +65,19 @@ type WebhookDelivery struct {
 const (
 	WebhookDeliveryNotSent  int16 = 0
 	WebhookDeliveryNoAnswer int16 = -1
+	WebhookDeliverySkipped  int16 = -2
 )
+
+// WebhookChange is what a person changes of a webhook; a nil field stays.
+// Its outcome and its secret are never in it: RecordWebhookAttempt and
+// RotateWebhookSecret write those, so a change cannot undo either.
+type WebhookChange struct {
+	URL, Description, Events *string
+	// Enabled turns the webhook on or off, and clears its failure. It
+	// applies only while the webhook is still the other way.
+	Enabled   *bool
+	UpdatedAt time.Time
+}
 
 // Webhooks are an add-on: an add-on's tables are addon_<add-on>_<table>.
 

@@ -100,6 +100,15 @@ export function isLoopbackHost(hostname) {
   return h === '[::1]' || h === '[::]' || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(h)
 }
 
+/**
+ * How many characters a description is, as the server counts them: code
+ * points of the trimmed text, so an emoji is one, not the two a string's
+ * length gives.
+ */
+export function charCount(text) {
+  return [...text.trim()].length
+}
+
 /** What is wrong with the form, field by field; an empty object when nothing is. */
 export function validateWebhook({ url, description, events }) {
   const errors = {}
@@ -118,7 +127,7 @@ export function validateWebhook({ url, description, events }) {
     else if (parsed.hash) errors.url = 'Leave the #fragment out: it is never sent.'
     else if (isLoopbackHost(parsed.hostname)) errors.url = 'localhost is the server\'s own machine, not your endpoint. Use a public URL, or a tunnel to your machine.'
   }
-  if (description.trim().length > MAX_DESCRIPTION) errors.description = `At most ${MAX_DESCRIPTION} characters.`
+  if (charCount(description) > MAX_DESCRIPTION) errors.description = `At most ${MAX_DESCRIPTION} characters.`
   if (!events.length) errors.events = 'Pick at least one event.'
   return errors
 }
@@ -160,27 +169,30 @@ export function deliveryPill(status) {
 }
 
 // A delivery's status: 0 until it is answered, -1 when no answer came (a
-// network error or a timeout), otherwise the last attempt's HTTP status.
+// network error or a timeout), -2 when it was never sent because its
+// webhook was off by then, otherwise the last attempt's HTTP status.
 export const PENDING = 0
 export const NO_ANSWER = -1
+export const SKIPPED = -2
 
 const ok = (status) => status >= 200 && status < 300
 
-/** A delivery's state, from its status: pending, succeeded or failed. */
+/** A delivery's state, from its status: pending, skipped, succeeded or failed. */
 export function deliveryState(status) {
   if (status === PENDING) return 'pending'
+  if (status === SKIPPED) return 'skipped'
   return ok(status) ? 'succeeded' : 'failed'
 }
 
 /** A delivery's status in a word or a number. */
 export function statusText(status) {
-  if (status === PENDING) return '—'
+  if (status === PENDING || status === SKIPPED) return '—'
   return status === NO_ANSWER ? 'no answer' : String(status)
 }
 
 /** The color of a status: 2xx fine, pending quiet, anything else not. */
 export function responseTone(status) {
-  if (status === PENDING) return 'text-gray-400 dark:text-zinc-500'
+  if (status === PENDING || status === SKIPPED) return 'text-gray-400 dark:text-zinc-500'
   return ok(status) ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
 }
 

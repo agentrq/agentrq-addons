@@ -85,6 +85,10 @@ func TestFromWebhookDeliveryEntityToHTTPResponse(t *testing.T) {
 }
 
 func TestFromErrorToHTTPResponseAnswersWhatIsNotThere(t *testing.T) {
+	if body, status := FromErrorToHTTPResponse(fmt.Errorf("wrapped: %w", entity.ErrConflict)); status != http.StatusConflict ||
+		string(body) != `{"error":{"message":"the webhook was changed meanwhile; reload it and try again","code":409}}` {
+		t.Errorf("conflict = %d %s", status, body)
+	}
 	body, status := FromErrorToHTTPResponse(fmt.Errorf("wrapped: %w", entity.ErrNotFound))
 	if status != http.StatusNotFound || string(body) != `{"error":{"message":"not found","code":404}}` {
 		t.Errorf("got %d %s", status, body)

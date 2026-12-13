@@ -53,7 +53,7 @@
                :aria-describedby="describedBy" :aria-invalid="invalid" :class="FIELD" placeholder="e.g. Post finished tasks to #releases"
                @blur="touch('description')" @keydown.enter.prevent="submit" />
       </template>
-      <template #description>What it is for, so you know it again in the list. {{ description.trim().length }}/{{ MAX_DESCRIPTION }}</template>
+      <template #description>What it is for, so you know it again in the list. {{ charCount(description) }}/{{ MAX_DESCRIPTION }}</template>
     </FormField>
 
     <WebhookEventPicker v-model="events" :event-types="eventTypes" :error="shownErrors.events" @update:model-value="touch('events')" />
@@ -81,7 +81,7 @@ import FormField from '../../../agentrq/frontend/src/components/FormField.vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import WebhookEventPicker from './WebhookEventPicker.vue'
 import { FIELD, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { MAX_DESCRIPTION, SNIPPETS, refusalMessage, validateWebhook } from '../utils/webhooks'
+import { MAX_DESCRIPTION, SNIPPETS, charCount, refusalMessage, validateWebhook } from '../utils/webhooks'
 
 const props = defineProps({
   workspaceId: { type: String, required: true },

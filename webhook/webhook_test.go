@@ -7,12 +7,14 @@ package webhook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	webhookctrl "github.com/agentrq/agentrq-addons/webhook/internal/controller"
 	"github.com/agentrq/agentrq-addons/webhook/internal/license"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/gofiber/fiber/v3"
@@ -69,7 +71,11 @@ func fakeLicense(t *testing.T, until time.Time) {
 	real := checkLicense
 	t.Cleanup(func() { checkLicense = real })
 	checkLicense = func(key string, _ time.Time) (license.License, error) {
-		if key != "good" {
+		switch key {
+		case "good":
+		case "ended":
+			return license.License{}, fmt.Errorf("license key: %w", license.ErrNotCurrent)
+		default:
 			return license.License{}, license.ErrNotThisAddOn
 		}
 		return license.License{Type: "commercial", ServerName: "agentrq.example.com", AddOns: []string{"webhook"}, ExpiresAt: until}, nil
@@ -81,6 +87,7 @@ func TestCheck(t *testing.T) {
 	for block, ok := range map[string]bool{
 		"allowPrivateNetworks: true": true,
 		"licenseKey: good":           true,
+		"licenseKey: ended":          true,
 		"licenseKey: '  '":           true,
 		"licenseKey: forged":         false,
 		"allowPrivateNetworks: [1]":  false,
@@ -99,6 +106,7 @@ func TestLicensed(t *testing.T) {
 	}{
 		{"", "https://agentrq.example.com", false},
 		{"forged", "https://agentrq.example.com", false},
+		{"ended", "https://agentrq.example.com", false},
 		{"good", "https://other.example.com", false},
 		{"good", "https://agentrq.example.com:8443", true},
 		{"good", "%zz", false},
@@ -131,8 +139,10 @@ func TestBuild(t *testing.T) {
 	if parts.Routes == nil || parts.Start == nil || parts.Stop == nil {
 		t.Fatalf("parts = %+v", parts)
 	}
-	if fi, err := os.Stat(filepath.Join(h.DataDir, "queue")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
-		t.Errorf("queue folder = %v, %v", fi, err)
+	for _, dir := range []string{"queue", "held"} {
+		if fi, err := os.Stat(filepath.Join(h.DataDir, dir)); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+			t.Errorf("%s folder = %v, %v", dir, fi, err)
+		}
 	}
 	if err := parts.Stop(context.Background()); err != nil {
 		t.Errorf("stop = %v", err)
@@ -152,10 +162,49 @@ func TestBuildFails(t *testing.T) {
 		t.Error("built with no folder for the queue")
 	}
 
+	h = host(t, yamlConfig{})
+	if err := os.WriteFile(filepath.Join(h.DataDir, "held"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(h); err == nil {
+		t.Error("built with no folder for held deliveries")
+	}
+
 	open := openQueue
 	t.Cleanup(func() { openQueue = open })
 	openQueue = func(string) (fq.FileQueue, error) { return nil, errors.New("no queue") }
 	if _, err := build(host(t, yamlConfig{})); err == nil || err.Error() != "webhook queue: no queue" {
 		t.Errorf("with the queue failing = %v", err)
+	}
+}
+
+// waiter is a controller whose work ends when done is closed.
+type waiter struct {
+	webhookctrl.Controller
+	done chan struct{}
+}
+
+func (w waiter) Wait() { <-w.done }
+
+// closer is a queue that records its Close.
+type closer struct {
+	fq.FileQueue
+	closed bool
+}
+
+func (c *closer) Close(context.Context) { c.closed = true }
+
+func TestStopKeepsToItsDeadline(t *testing.T) {
+	w := waiter{done: make(chan struct{})}
+	q := &closer{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := stop(ctx, w, q); !errors.Is(err, context.DeadlineExceeded) || !q.closed {
+		t.Errorf("stop = %v, closed %v", err, q.closed)
+	}
+	close(w.done)
+	q = &closer{}
+	if err := stop(context.Background(), w, q); err != nil || !q.closed {
+		t.Errorf("stop = %v, closed %v", err, q.closed)
 	}
 }

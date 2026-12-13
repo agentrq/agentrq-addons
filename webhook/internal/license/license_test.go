@@ -81,8 +81,8 @@ func TestCheckRefuses(t *testing.T) {
 		"not a JWT":         {"abc", "license key: token is malformed", nil},
 		"another signer":    {sign(t, other, good(), jwtv5.RegisteredClaims{}), "signature is invalid", nil},
 		"another algorithm": {hmac, "signing method HS256 is invalid", nil},
-		"expired":           {sign(t, priv, good(), jwtv5.RegisteredClaims{ExpiresAt: jwtv5.NewNumericDate(now.Add(-time.Minute))}), "token is expired", nil},
-		"not yet":           {sign(t, priv, good(), jwtv5.RegisteredClaims{NotBefore: jwtv5.NewNumericDate(now.Add(time.Hour))}), "token is not valid yet", nil},
+		"expired":           {sign(t, priv, good(), jwtv5.RegisteredClaims{ExpiresAt: jwtv5.NewNumericDate(now.Add(-time.Minute))}), "token is expired", ErrNotCurrent},
+		"not yet":           {sign(t, priv, good(), jwtv5.RegisteredClaims{NotBefore: jwtv5.NewNumericDate(now.Add(time.Hour))}), "token is not valid yet", ErrNotCurrent},
 		"another add-on":    {sign(t, priv, notOurs, jwtv5.RegisteredClaims{}), "does not cover the webhook add-on", ErrNotThisAddOn},
 	} {
 		_, e := Check(c.token, now)

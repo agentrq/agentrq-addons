@@ -32,6 +32,9 @@ const (
 	// disableAfter is how long a webhook may fail every delivery before it
 	// is turned off.
 	disableAfter = 24 * time.Hour
+	// emailTimeout bounds the email that a webhook was turned off, so a
+	// slow mail server cannot hold up a shutdown.
+	emailTimeout = 30 * time.Second
 	// DisabledFailing is the DisabledReason of a webhook turned off for
 	// failing.
 	DisabledFailing = "failing"
@@ -74,12 +77,15 @@ type Repository interface {
 	GetWebhook(ctx context.Context, id, workspaceID int64) (model.Webhook, error)
 	GetWebhookByID(ctx context.Context, id int64) (model.Webhook, error)
 	ListWebhooks(ctx context.Context, workspaceID int64) ([]model.Webhook, error)
-	UpdateWebhook(ctx context.Context, w model.Webhook) error
+	// UpdateWebhook and RotateWebhookSecret change a webhook only as it was
+	// read, and return ErrConflict otherwise.
+	UpdateWebhook(ctx context.Context, id, workspaceID int64, ch model.WebhookChange) error
+	RotateWebhookSecret(ctx context.Context, id, workspaceID int64, from, to string, until, at time.Time) error
 	DeleteWebhook(ctx context.Context, id, workspaceID int64) error
 	// RecordWebhookAttempt notes an attempt's outcome on its webhook, and
 	// reports whether a failure turned it off: once, however many
 	// instances fail it at the same time.
-	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore time.Time) (bool, error)
+	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error)
 	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
 	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error
 	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
@@ -112,6 +118,8 @@ type Params struct {
 	Host addon.Host
 	// Queue holds the deliveries' jobs, on disk; its queues are Queues.
 	Queue fq.FileQueue
+	// Held is the folder for the jobs taken off Queue and not yet done.
+	Held string
 	// Limiter caps an account's endpoint checks; nil is one a second and
 	// five a minute.
 	Limiter  Limiter
@@ -132,6 +140,12 @@ type controller struct {
 	checks   hourly
 	// wake has a channel per queue, signalled when a job is pushed on it.
 	wake [len(tiers)]chan struct{}
+	held *held
+	// lanes are the webhooks with deliveries waiting to be sent, and sends
+	// a slot for each attempt being made, server-wide.
+	lanesMu sync.Mutex
+	lanes   map[int64]*lane
+	sends   chan struct{}
 	// sleep waits for d or ctx; tests replace it.
 	sleep func(ctx context.Context, d time.Duration) bool
 	wg    sync.WaitGroup
@@ -152,6 +166,7 @@ func New(p Params) Controller {
 		client:  p.Host.HTTPClient(addon.HTTPOptions{Timeout: requestTimeout, AllowPrivateNetworks: p.Settings.AllowPrivateNetworks}),
 		sleep:   sleepCtx,
 		limiter: limiter, checks: hourly{m: map[int64]window{}},
+		held: newHeld(p.Held), lanes: map[int64]*lane{}, sends: make(chan struct{}, maxSends),
 	}
 	c.cache = newHookCache(cacheTTL, now, c.loadHooks)
 	for i := range c.wake {
@@ -246,6 +261,14 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	if err := c.repo.CreateWebhook(ctx, w); err != nil {
 		return entity.Webhook{}, err
 	}
+	// Counted again once stored: two creates at once both passed the count
+	// above, and the one that went past the cap takes itself back.
+	if n, err := c.repo.CountWebhooks(ctx, wsID); err == nil && n > MaxPerWorkspace {
+		if err := c.repo.DeleteWebhook(ctx, w.ID, wsID); err != nil {
+			return entity.Webhook{}, err
+		}
+		return entity.Webhook{}, &entity.WebhookError{Message: fmt.Sprintf("a workspace has up to %d webhooks; remove one first", MaxPerWorkspace)}
+	}
 	c.cache.forget(wsID)
 	c.count(ctx, ActionCreate, w, "human")
 	out := toEntity(w)
@@ -268,13 +291,22 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 			return entity.Webhook{}, err
 		}
 	}
-	if w.Enabled != wasEnabled {
-		// Off by hand is not failing, and on again starts afresh.
-		w.DisabledReason = ""
-		w.FailingSince = nil
+	ch := model.WebhookChange{UpdatedAt: c.now()}
+	if req.URL != nil {
+		ch.URL = &w.URL
 	}
-	w.UpdatedAt = c.now()
-	if err := c.repo.UpdateWebhook(ctx, w); err != nil {
+	if req.Description != nil {
+		ch.Description = &w.Description
+	}
+	if req.Events != nil {
+		ch.Events = &w.Events
+	}
+	if w.Enabled != wasEnabled {
+		ch.Enabled = &w.Enabled
+		w.DisabledReason, w.FailingSince = "", nil
+	}
+	w.UpdatedAt = ch.UpdatedAt
+	if err := c.repo.UpdateWebhook(ctx, w.ID, w.WorkspaceID, ch); err != nil {
 		return entity.Webhook{}, err
 	}
 	c.cache.forget(w.WorkspaceID)
@@ -395,12 +427,12 @@ func (c *controller) RotateSecret(ctx context.Context, userID, workspaceID, id i
 	if err != nil {
 		return entity.Webhook{}, err
 	}
-	until := c.now().Add(rotationOverlap)
-	w.PrevSecret, w.PrevSecretUntil, w.Secret = w.Secret, &until, sealed
-	w.UpdatedAt = c.now()
-	if err := c.repo.UpdateWebhook(ctx, w); err != nil {
+	now := c.now()
+	until := now.Add(rotationOverlap)
+	if err := c.repo.RotateWebhookSecret(ctx, w.ID, w.WorkspaceID, w.Secret, sealed, until, now); err != nil {
 		return entity.Webhook{}, err
 	}
+	w.PrevSecret, w.PrevSecretUntil, w.Secret, w.UpdatedAt = w.Secret, &until, sealed, now
 	c.count(ctx, ActionUpdate, w, "human")
 	out := toEntity(w)
 	out.Secret = secret

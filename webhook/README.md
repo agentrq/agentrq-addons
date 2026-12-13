@@ -12,7 +12,7 @@ A server built with this repository's add-ons (its `agentrq-addons` image, or a 
 
 ### License key
 
-Commercial use needs a license, which comes as a key. Paste it into **License key** in the Webhook block of the admin config page, or set `AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY` before the block is first created. The page refuses a key that is forged, expired or for another add-on. At each start the server checks that the key is for its own host, and logs whether it runs licensed. Without a valid key, webhooks still work, for noncommercial use only.
+Commercial use needs a license, which comes as a key. Paste it into **License key** in the Webhook block of the admin config page, or set `AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY` before the block is first created. The page refuses a key that is forged or for another add-on. At each start the server checks that the key is for its own host and still current, and logs whether it runs licensed: a key that has ended never stops the server. Without a valid key, webhooks still work, for noncommercial use only.
 
 ## Adding a webhook
 
@@ -57,13 +57,15 @@ Each webhook has its own **signing secret** (`whsec_…`). **Reveal** shows it o
 
 ## Retries, and a webhook that keeps failing
 
-A delivery succeeds when your endpoint answers 2xx within 15 seconds. AgentRQ never follows a redirect. A failed delivery is retried after 5 seconds, 5 minutes, 30 minutes, 2 hours, 5 hours and 10 hours, about 18 hours in all.
+A delivery succeeds when your endpoint answers 2xx within 15 seconds. AgentRQ never follows a redirect. A failed delivery is retried after 5 seconds, 5 minutes, 30 minutes, 2 hours, 5 hours and 10 hours, about 18 hours in all. A delivery waiting for a retry survives a restart of the server, and goes out when it was due.
 
-If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook off and emails the workspace's owner. Any successful delivery resets that clock. Turn it back on from its page once the endpoint is fixed, and its endpoint is checked again.
+AgentRQ sends a webhook at most 2 deliveries at once, so a slow endpoint holds up only its own. If one has more than 256 deliveries waiting, the next is retried later, as if it had failed.
+
+If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook off and emails the workspace's owner. Any successful delivery resets that clock, and so does a quiet spell: failures more than 12 hours apart don't add up. Turn it back on from its page once the endpoint is fixed, and its endpoint is checked again.
 
 ## The delivery log
 
-A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. AgentRQ doesn't store payloads or your endpoint's responses. A payload is kept only until its last attempt, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
+A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. A delivery whose webhook was turned off before its turn is *skipped*: it was never sent. AgentRQ doesn't store payloads or your endpoint's responses. A payload is kept only until its last attempt, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
 
 ## Events
 

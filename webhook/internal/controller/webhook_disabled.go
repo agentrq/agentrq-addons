@@ -50,6 +50,8 @@ func (c *controller) notifyDisabled(ctx context.Context, w model.Webhook) {
 		Workspace: ws.Name, URL: w.URL, Error: lastError,
 		Link: c.host.Origin + "/workspaces/" + idString(ws.ID) + "/settings?tab=" + SettingsTab + "&webhook=" + idString(w.ID),
 	})
+	ctx, cancel := context.WithTimeout(ctx, emailTimeout)
+	defer cancel()
 	if err := c.host.Email(ctx, w.UserID, webhookDisabledSubject, body.String()); err != nil {
 		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to email that a webhook was turned off")
 	}
@@ -58,7 +60,7 @@ func (c *controller) notifyDisabled(ctx context.Context, w model.Webhook) {
 // answerOf says what an endpoint last answered, from a delivery's status.
 func answerOf(status int16) string {
 	switch status {
-	case model.WebhookDeliveryNotSent:
+	case model.WebhookDeliveryNotSent, model.WebhookDeliverySkipped:
 		return ""
 	case model.WebhookDeliveryNoAnswer:
 		return "no answer"

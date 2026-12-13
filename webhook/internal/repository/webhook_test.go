@@ -86,21 +86,86 @@ func TestWebhookCRUD(t *testing.T) {
 		t.Errorf("GetWebhookByID = %+v, %v", w, err)
 	}
 
-	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	up := testWebhook(1, 10)
-	up.URL, up.Description, up.Events, up.Enabled = "https://example.org/x", "d", `["task.created"]`, false
-	up.PrevSecret, up.PrevSecretUntil, up.Secret = "old", &until, "new"
-	if err := r.UpdateWebhook(ctx, up); err != nil {
+	at := time.Now().UTC().Truncate(time.Second)
+	url, desc, events := "https://example.org/x", "d", `["task.created"]`
+	if err := r.UpdateWebhook(ctx, 1, 10, model.WebhookChange{URL: &url, Description: &desc, Events: &events, Enabled: new(bool), UpdatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := r.GetWebhook(ctx, 1, 10)
-	if got.URL != up.URL || got.Description != "d" || got.Events != up.Events || got.Enabled ||
-		got.Secret != "new" || got.PrevSecret != "old" || got.PrevSecretUntil == nil || !got.PrevSecretUntil.Equal(until) {
+	if got.URL != url || got.Description != "d" || got.Events != events || got.Enabled || got.Secret != "s" || !got.UpdatedAt.Equal(at) {
 		t.Errorf("after UpdateWebhook = %+v", got)
 	}
-	gone := testWebhook(1, 11) // the right id, another workspace
-	if err := r.UpdateWebhook(ctx, gone); !errors.Is(err, ErrNotFound) {
+	if err := r.UpdateWebhook(ctx, 1, 11, model.WebhookChange{UpdatedAt: at}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("UpdateWebhook of another workspace's = %v", err)
+	}
+}
+
+// A change writes only what it sets, so it cannot undo an attempt's outcome
+// or a rotation that came between its read and its write.
+func TestUpdateWebhookKeepsWhatItDoesNotSet(t *testing.T) {
+	_, r := webhookRepo(t)
+	ctx := context.Background()
+	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// Read on, then the server turns it off for failing, then it rotates.
+	if _, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RotateWebhookSecret(ctx, 1, 10, "s", "s2", t0.Add(time.Hour), t0); err != nil {
+		t.Fatal(err)
+	}
+	desc := "renamed"
+	if err := r.UpdateWebhook(ctx, 1, 10, model.WebhookChange{Description: &desc, UpdatedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := r.GetWebhook(ctx, 1, 10)
+	if w.Enabled || w.DisabledReason != "failing" || w.FailingSince == nil || w.Secret != "s2" || w.PrevSecret != "s" || w.Description != "renamed" {
+		t.Fatalf("after a description change = %+v", w)
+	}
+
+	// Turning it off again, as read before the server did, is a conflict.
+	if err := r.UpdateWebhook(ctx, 1, 10, model.WebhookChange{Enabled: new(bool), UpdatedAt: t0}); !errors.Is(err, ErrConflict) {
+		t.Errorf("turning off a webhook already off = %v", err)
+	}
+	// Turning it on clears its failure.
+	on := true
+	if err := r.UpdateWebhook(ctx, 1, 10, model.WebhookChange{Enabled: &on, UpdatedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ = r.GetWebhook(ctx, 1, 10)
+	if !w.Enabled || w.DisabledReason != "" || w.FailingSince != nil {
+		t.Errorf("turned on = %+v", w)
+	}
+}
+
+func TestRotateWebhookSecret(t *testing.T) {
+	_, r := webhookRepo(t)
+	ctx := context.Background()
+	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if err := r.RotateWebhookSecret(ctx, 1, 10, "s", "new", until, until); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := r.GetWebhook(ctx, 1, 10)
+	if w.Secret != "new" || w.PrevSecret != "s" || w.PrevSecretUntil == nil || !w.PrevSecretUntil.Equal(until) {
+		t.Errorf("after a rotation = %+v", w)
+	}
+	// A second rotation from the same read lost the race.
+	if err := r.RotateWebhookSecret(ctx, 1, 10, "s", "other", until, until); !errors.Is(err, ErrConflict) {
+		t.Errorf("a rotation from a stale secret = %v", err)
+	}
+	if err := r.RotateWebhookSecret(ctx, 2, 10, "s", "other", until, until); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a rotation of nothing = %v", err)
+	}
+}
+
+func TestUpdateWebhookFails(t *testing.T) {
+	failing := errors.New("injected")
+	db, r := webhookRepo(t)
+	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
+	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
+	if err := r.UpdateWebhook(context.Background(), 1, 10, model.WebhookChange{}); !errors.Is(err, failing) {
+		t.Errorf("UpdateWebhook = %v", err)
 	}
 }
 
@@ -153,7 +218,7 @@ func TestRecordWebhookAttempt(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	// A first failure starts the clock; a later one keeps it.
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0.Add(-time.Hour)); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0.Add(-time.Hour), t0.Add(-time.Hour)); err != nil || off {
 		t.Fatalf("first failure = %v, %v", off, err)
 	}
 	w, _ := r.GetWebhookByID(ctx, 1)
@@ -161,7 +226,7 @@ func TestRecordWebhookAttempt(t *testing.T) {
 		t.Fatalf("after a failure = %+v", w)
 	}
 	t1 := t0.Add(time.Hour)
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, false, t0.Add(-time.Minute)); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, false, t0.Add(-time.Minute), t0.Add(-time.Minute)); err != nil || off {
 		t.Fatalf("second failure = %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
@@ -170,7 +235,7 @@ func TestRecordWebhookAttempt(t *testing.T) {
 	}
 
 	// A success clears it.
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, true, t1); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, true, t1, t1); err != nil || off {
 		t.Fatalf("success = %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
@@ -181,15 +246,42 @@ func TestRecordWebhookAttempt(t *testing.T) {
 	// A failure whose clock started at or before disableBefore turns it off,
 	// and says so once.
 	t2 := t1.Add(time.Hour)
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t2, false, t2); err != nil || !off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t2, false, t2, t1); err != nil || !off {
 		t.Fatalf("failing past the limit = %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
 	if w.Enabled || w.DisabledReason != "failing" {
 		t.Fatalf("not turned off: %+v", w)
 	}
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t2.Add(time.Minute), false, t2.Add(time.Minute)); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t2.Add(time.Minute), false, t2.Add(time.Minute), t2); err != nil || off {
 		t.Fatalf("a second disabling failure = %v, %v", off, err)
+	}
+}
+
+// Failures days apart are not one stretch: the clock starts again, so an
+// old failure cannot turn a webhook off at its first new one.
+func TestRecordWebhookAttemptRestartsAStaleClock(t *testing.T) {
+	_, r := webhookRepo(t)
+	ctx := context.Background()
+	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
+	mon := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
+	gap := 12 * time.Hour
+	for _, at := range []time.Time{mon, mon.Add(10 * time.Hour)} { // a delivery and its retry
+		if off, err := r.RecordWebhookAttempt(ctx, 1, at, false, at.Add(-24*time.Hour), at.Add(-gap)); err != nil || off {
+			t.Fatalf("failure at %v = %v, %v", at, off, err)
+		}
+	}
+	w, _ := r.GetWebhookByID(ctx, 1)
+	if !w.FailingSince.Equal(mon) {
+		t.Fatalf("a retry within the gap moved the clock: %+v", w.FailingSince)
+	}
+	thu := mon.Add(72 * time.Hour)
+	if off, err := r.RecordWebhookAttempt(ctx, 1, thu, false, thu.Add(-24*time.Hour), thu.Add(-gap)); err != nil || off {
+		t.Fatalf("a failure days later turned it off: %v, %v", off, err)
+	}
+	w, _ = r.GetWebhookByID(ctx, 1)
+	if !w.Enabled || !w.FailingSince.Equal(thu) {
+		t.Errorf("after a failure days later = %+v", w)
 	}
 }
 
@@ -198,7 +290,7 @@ func TestRecordWebhookAttemptFails(t *testing.T) {
 	db, r := webhookRepo(t)
 	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
 	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
-	if off, err := r.RecordWebhookAttempt(context.Background(), 1, time.Now(), false, time.Now()); !errors.Is(err, failing) || off {
+	if off, err := r.RecordWebhookAttempt(context.Background(), 1, time.Now(), false, time.Now(), time.Now()); !errors.Is(err, failing) || off {
 		t.Errorf("RecordWebhookAttempt = %v, %v", off, err)
 	}
 }

@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest'
 import {
   ALL_EVENTS,
   SNIPPETS,
+  charCount,
   countCovered,
   covers,
   deliveryPill,
@@ -113,6 +114,14 @@ describe('the form', () => {
     })
   })
 
+  it('counts a description as the server does: an emoji is one character', () => {
+    expect(charCount('  a😀b  ')).toBe(3)
+    const emoji = '😀'.repeat(60) + 'a'.repeat(140)
+    expect(emoji.length).toBe(260)
+    expect(validateWebhook({ ...good, description: emoji }).description).toBeUndefined()
+    expect(validateWebhook({ ...good, description: emoji + 'a'.repeat(56) }).description).toBe('At most 255 characters.')
+  })
+
   it('says a rate limit in its own words, and anything else in the server\'s', () => {
     expect(refusalMessage({ status: 429, message: 'too many' })).toMatch(/Wait a minute/)
     expect(refusalMessage({ status: 422, message: 'the endpoint did not verify' })).toBe('the endpoint did not verify')
@@ -135,11 +144,18 @@ describe('the labels', () => {
     expect(responseTone(500)).toMatch(/red/)
     expect(responseTone(-1)).toMatch(/red/)
     expect(responseTone(199)).toMatch(/red/)
+    expect(responseTone(-2)).toMatch(/gray/)
+    expect(deliveryPill('skipped')).toMatch(/gray/)
   })
 
   it('reads a delivery\'s status: pending, an answer, or none', () => {
     expect([0, 200, 299, 302, 500, -1].map(deliveryState)).toEqual(['pending', 'succeeded', 'succeeded', 'failed', 'failed', 'failed'])
     expect([0, -1, 204].map(statusText)).toEqual(['—', 'no answer', '204'])
+  })
+
+  it('tells a delivery never sent, because its webhook was off, from a failure', () => {
+    expect(deliveryState(-2)).toBe('skipped')
+    expect(statusText(-2)).toBe('—')
   })
 
   it('shows a time', () => {

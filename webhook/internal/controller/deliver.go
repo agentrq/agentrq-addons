@@ -27,7 +27,8 @@ import (
 // cut to end within the day after which a failing webhook is turned off:
 // the first attempt at once, the last about 17.6 hours after it. Each has
 // a queue of its own, so every job in one waits as long, and the queue is
-// due in the order it was filled.
+// due in the order it was filled. A job taken off it is held on disk until
+// it is done, never pushed back, so that order holds across restarts.
 var tiers = [...]time.Duration{0, 5 * time.Second, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 5 * time.Hour, 10 * time.Hour}
 
 // Queues are the fq queues a controller's Queue must have: one per tier.
@@ -39,10 +40,23 @@ var Queues = func() []fq.QueueConfig {
 	return qs
 }()
 
+// streakGap is the longest two attempts of a failing webhook can be apart
+// and still be one stretch of failures: longer than the longest wait
+// between retries, so a webhook failing every delivery never restarts its
+// clock.
+var streakGap = tiers[len(tiers)-1] + 2*time.Hour
+
 const (
-	// workers send the first attempts; retryWorkers each later tier's.
+	// workers take the first attempts off their queue; retryWorkers each
+	// later tier's, waiting until each is due. Neither sends: a lane does.
 	workers      = 8
 	retryWorkers = 2
+	// laneSends are the attempts a webhook may have in flight at once, and
+	// laneDepth the deliveries it may have waiting for one: one slow
+	// endpoint holds up only its own. maxSends caps attempts server-wide.
+	laneSends = 2
+	laneDepth = 256
+	maxSends  = 64
 	// poll is how often an idle worker looks at its queue when nothing
 	// woke it: for jobs another process pushed, and as a fallback.
 	poll           = time.Second
@@ -161,6 +175,16 @@ func (c *controller) push(ctx context.Context, tier int, j job) {
 }
 
 func (c *controller) Start(ctx context.Context) error {
+	// What the last run held, each at its own due time.
+	for _, j := range c.held.load() {
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			if c.sleep(ctx, j.due.Sub(c.now())) {
+				c.toLane(ctx, j)
+			}
+		}()
+	}
 	for tier := range tiers {
 		n := retryWorkers
 		if tier == 0 {
@@ -182,7 +206,8 @@ func (c *controller) Start(ctx context.Context) error {
 	return c.subscribe(ctx)
 }
 
-// work runs one worker of a tier until ctx ends.
+// work runs one worker of a tier until ctx ends: it takes each job off the
+// queue, holds it on disk, and hands it to its webhook's lane once due.
 func (c *controller) work(ctx context.Context, tier int) {
 	for ctx.Err() == nil {
 		b, err := c.queue.Pop(ctx, uint8(tier+1))
@@ -199,16 +224,87 @@ func (c *controller) work(ctx context.Context, tier int) {
 			continue
 		}
 		j, ok := decodeJob(b)
-		if !ok {
+		if !ok || !c.held.hold(j) {
 			continue
 		}
 		if !c.sleep(ctx, j.due.Sub(c.now())) {
-			// Stopping: put it back, so the next start has it.
-			c.push(context.WithoutCancel(ctx), tier, j)
+			return // stopping: the next start has it, held
+		}
+		c.toLane(ctx, j)
+	}
+}
+
+// lane is a webhook's deliveries waiting to be sent, and how many of its
+// senders run.
+type lane struct {
+	jobs    []job
+	senders int
+}
+
+// toLane hands a due job to its webhook's lane, starting a sender if the
+// lane has fewer than laneSends. A lane that is full takes the job as a
+// failed attempt, so an endpoint that cannot keep up is retried later.
+func (c *controller) toLane(ctx context.Context, j job) {
+	c.lanesMu.Lock()
+	l := c.lanes[j.webhookID]
+	if l == nil {
+		l = &lane{}
+		c.lanes[j.webhookID] = l
+	}
+	if len(l.jobs) >= laneDepth {
+		c.lanesMu.Unlock()
+		c.retry(ctx, j, c.now())
+		c.held.done(j)
+		return
+	}
+	l.jobs = append(l.jobs, j)
+	start := l.senders < laneSends
+	if start {
+		l.senders++
+	}
+	c.lanesMu.Unlock()
+	if start {
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			c.drain(ctx, j.webhookID)
+		}()
+	}
+}
+
+// drain sends a lane's jobs in turn until it is empty or ctx ends; what it
+// leaves stays held for the next start.
+func (c *controller) drain(ctx context.Context, webhookID int64) {
+	for {
+		c.lanesMu.Lock()
+		l := c.lanes[webhookID]
+		if len(l.jobs) == 0 || ctx.Err() != nil {
+			l.senders--
+			if l.senders == 0 {
+				delete(c.lanes, webhookID)
+			}
+			c.lanesMu.Unlock()
 			return
 		}
+		j := l.jobs[0]
+		l.jobs = l.jobs[1:]
+		c.lanesMu.Unlock()
+		c.sends <- struct{}{}
 		c.attempt(ctx, j)
+		<-c.sends
+		c.held.done(j)
 	}
+}
+
+// retry queues a job's next attempt, if it has one left, and otherwise
+// says it was never answered.
+func (c *controller) retry(ctx context.Context, j job, at time.Time) {
+	next := j.attempts + 1
+	if int(next) >= len(tiers) {
+		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
+		return
+	}
+	c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
 }
 
 // attempt makes one attempt of a delivery, and queues the next if it failed
@@ -224,12 +320,12 @@ func (c *controller) attempt(ctx context.Context, j job) {
 		return
 	}
 	if !w.Enabled {
-		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
+		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped)
 		return
 	}
 	at := c.now()
 	res := c.send(ctx, w, j.message, at, requestTimeout)
-	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter))
+	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap))
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to record an attempt")
 	}
@@ -238,8 +334,8 @@ func (c *controller) attempt(ctx context.Context, j job) {
 		status = int16(res.status)
 	}
 	c.setStatus(ctx, j.id, status)
-	if next := j.attempts + 1; !res.ok && int(next) < len(tiers) && !disabled {
-		c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
+	if !res.ok && !disabled && int(j.attempts)+1 < len(tiers) {
+		c.retry(ctx, j, at)
 	}
 	if disabled {
 		c.cache.forget(w.WorkspaceID)

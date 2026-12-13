@@ -11,6 +11,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,7 +209,7 @@ func TestADeliveryOfAWebhookTurnedOffIsNotSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run(t)
-	if got := f.delivery(t, d.ID); rcv.count() != 0 || got.Status != model.WebhookDeliveryNoAnswer {
+	if got := f.delivery(t, d.ID); rcv.count() != 0 || got.Status != model.WebhookDeliverySkipped {
 		t.Errorf("sent %d; delivery = %+v", rcv.count(), got)
 	}
 }
@@ -337,20 +340,95 @@ func TestStartSendsWhatTheQueueHolds(t *testing.T) {
 	}
 }
 
-func TestAStoppingWorkerPutsItsJobBack(t *testing.T) {
+// heldFiles lists the held folder.
+func (f fixture) heldFiles(t *testing.T) []string {
+	t.Helper()
+	es, err := os.ReadDir(f.c.held.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// firstAttempt queues a delivery of a test event for webhook w, and returns its
+// first attempt's job, off its queue.
+func (f fixture) firstAttempt(t *testing.T, w entity.Webhook) job {
+	t.Helper()
+	if _, err := f.c.Test(context.Background(), owner, wsID, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	j, ok := f.pop(t, 0)
+	if !ok {
+		t.Fatal("nothing queued")
+	}
+	return j
+}
+
+func TestAStoppedWorkerLeavesItsJobHeldForTheNextStart(t *testing.T) {
 	f := setup(t)
+	rcv := newReceiver(t, 200)
+	w := f.create(t, rcv.URL, "*")
+	j := f.firstAttempt(t, w)
+	j.attempts, j.due = 2, f.clock.now().Add(2*time.Hour)
+	f.c.push(context.Background(), 2, j)
 	ctx, cancel := context.WithCancel(context.Background())
 	f.c.sleep = func(context.Context, time.Duration) bool { cancel(); return false }
-	f.c.push(ctx, 2, job{message: message{id: 5, payload: []byte("x")}, attempts: 2, due: f.clock.now().Add(time.Hour)})
 	f.c.work(ctx, 2)
-	if j, ok := f.pop(t, 2); !ok || j.id != 5 || j.attempts != 2 || string(j.payload) != "x" {
-		t.Errorf("queue holds %+v, %v", j, ok)
+	if _, ok := f.pop(t, 2); ok {
+		t.Error("pushed back on its queue")
+	}
+	if got := f.heldFiles(t); !slices.Equal(got, []string{heldName(j)}) {
+		t.Fatalf("held %v", got)
+	}
+
+	// The next start sends it at its own due time, then lets it go.
+	f.c.held = newHeld(f.c.held.dir)
+	var mu sync.Mutex
+	var waits []time.Duration
+	f.c.sleep = func(ctx context.Context, d time.Duration) bool {
+		if d == sweepEvery {
+			return sleepCtx(ctx, d)
+		}
+		mu.Lock()
+		waits = append(waits, d)
+		mu.Unlock()
+		f.clock.add(d)
+		return true
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	if err := f.c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.delivery(t, j.id).Status == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	f.c.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if rcv.count() != 1 || f.delivery(t, j.id).Status != 200 || len(waits) != 1 || waits[0] != 2*time.Hour {
+		t.Errorf("sent %d, waited %v, delivery %+v", rcv.count(), waits, f.delivery(t, j.id))
+	}
+	if got := f.heldFiles(t); len(got) != 0 {
+		t.Errorf("still held %v", got)
 	}
 }
 
-func TestAWorkerSkipsAMalformedJobAndWaitsOnAnEmptyQueue(t *testing.T) {
+func TestAWorkerSkipsAMalformedJobOneHeldAlreadyAndWaitsOnAnEmptyQueue(t *testing.T) {
 	f := setup(t)
+	w := f.create(t, "https://x.io", "*")
+	j := f.firstAttempt(t, w)
+	if !f.c.held.hold(j) || f.c.held.hold(j) {
+		t.Fatal("a job was held twice")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
+	// A crash can leave a job both held and on its queue: it goes once.
+	f.c.push(ctx, 0, j)
 	if err := f.queue.Push(ctx, 1, []byte("junk")); err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +440,169 @@ func TestAWorkerSkipsAMalformedJobAndWaitsOnAnEmptyQueue(t *testing.T) {
 	cancel()
 	<-done
 	if _, ok := f.pop(t, 0); ok {
-		t.Error("the junk job is still queued")
+		t.Error("a job is still queued")
+	}
+	f.c.lanesMu.Lock()
+	defer f.c.lanesMu.Unlock()
+	if len(f.c.lanes) != 0 {
+		t.Errorf("lanes %v", f.c.lanes)
+	}
+}
+
+func TestHeldOnDisk(t *testing.T) {
+	f := setup(t)
+	j := job{message: message{id: 9, webhookID: 3, payload: []byte(`{}`)}, attempts: 1, due: f.clock.now()}
+	dir := f.c.held.dir
+
+	// A last run left a job, half a job, a stray file and a folder.
+	if err := os.WriteFile(filepath.Join(dir, heldName(j)), j.encode(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{
+		"8-0.job" + tmpSuffix: j.encode(),
+		"7-0.job":             []byte("short"),
+		"stray":               j.encode(),
+		"6-0.job":             j.encode(), // not this job's name
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got := f.c.held.load()
+	if len(got) != 1 || got[0].id != 9 || got[0].attempts != 1 || string(got[0].payload) != "{}" {
+		t.Fatalf("loaded %+v", got)
+	}
+	if files := f.heldFiles(t); !slices.Equal(files, []string{heldName(j)}) {
+		t.Errorf("left %v", files)
+	}
+	if f.c.held.hold(j) {
+		t.Error("a loaded job was held again")
+	}
+
+	// A file that cannot be written or removed is logged; the job goes on.
+	f.c.held.done(j)
+	if err := os.MkdirAll(filepath.Join(dir, heldName(j), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !f.c.held.hold(j) {
+		t.Error("an unwritable job was not held")
+	}
+	f.c.held.done(j)
+
+	missing := newHeld(filepath.Join(dir, "missing"))
+	if missing.load() != nil {
+		t.Error("loaded from a missing folder")
+	}
+}
+
+func TestAFullLaneRetriesItsJobLater(t *testing.T) {
+	f := setup(t)
+	w := f.create(t, "https://x.io", "*")
+	j := f.firstAttempt(t, w)
+	f.c.held.hold(j)
+	f.c.lanes[w.ID] = &lane{jobs: make([]job, laneDepth), senders: laneSends}
+	f.c.toLane(context.Background(), j)
+	if r, ok := f.pop(t, 1); !ok || r.id != j.id || r.attempts != 1 || !r.due.Equal(f.clock.now().Add(tiers[1])) {
+		t.Errorf("retry = %+v, %v", r, ok)
+	}
+	if files := f.heldFiles(t); len(files) != 0 {
+		t.Errorf("still held %v", files)
+	}
+	// With no attempt left, it was never answered.
+	j.attempts = int16(len(tiers) - 1)
+	f.c.toLane(context.Background(), j)
+	if got := f.delivery(t, j.id); got.Status != model.WebhookDeliveryNoAnswer {
+		t.Errorf("delivery = %+v", got)
+	}
+	for tier := range tiers {
+		if r, ok := f.pop(t, tier); ok {
+			t.Errorf("queued on %d: %+v", tier, r)
+		}
+	}
+}
+
+// One slow endpoint holds up only its own deliveries, two at a time.
+func TestASlowEndpointHoldsUpOnlyItsOwnLane(t *testing.T) {
+	f := setup(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	inFlight, most := 0, 0
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), VerificationEventType) {
+			var v struct {
+				Data struct {
+					Challenge string `json:"challenge"`
+				} `json:"data"`
+			}
+			_ = json.Unmarshal(b, &v)
+			_, _ = w.Write([]byte(v.Data.Challenge))
+			return
+		}
+		mu.Lock()
+		inFlight++
+		most = max(most, inFlight)
+		mu.Unlock()
+		<-release
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		w.WriteHeader(204)
+	}))
+	t.Cleanup(slow.Close)
+	fast := newReceiver(t, 204)
+	a := f.create(t, asReceiver(slow.URL), "*")
+	b := f.create(t, fast.URL, "*")
+	ctx := context.Background()
+	var slowJobs []job
+	for range 5 {
+		slowJobs = append(slowJobs, f.firstAttempt(t, a))
+	}
+	for _, j := range slowJobs {
+		f.c.toLane(ctx, j)
+	}
+	f.c.toLane(ctx, f.firstAttempt(t, b))
+	deadline := time.Now().Add(10 * time.Second)
+	for fast.count() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if fast.count() != 1 {
+		t.Fatal("the fast endpoint waited on the slow one")
+	}
+	close(release)
+	f.c.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if most != laneSends {
+		t.Errorf("at most %d at once to one endpoint", most)
+	}
+	for _, j := range slowJobs {
+		if got := f.delivery(t, j.id); got.Status != 204 {
+			t.Errorf("delivery = %+v", got)
+		}
+	}
+	f.c.lanesMu.Lock()
+	defer f.c.lanesMu.Unlock()
+	if len(f.c.lanes) != 0 {
+		t.Errorf("lanes left %v", f.c.lanes)
+	}
+}
+
+// A lane stops at a shutdown, and what it had not sent stays held.
+func TestALaneStopsWithItsContext(t *testing.T) {
+	f := setup(t)
+	w := f.create(t, "https://x.io", "*")
+	j := f.firstAttempt(t, w)
+	f.c.held.hold(j)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.c.toLane(ctx, j)
+	f.c.Wait()
+	if files := f.heldFiles(t); !slices.Equal(files, []string{heldName(j)}) {
+		t.Errorf("held %v", files)
 	}
 }
 

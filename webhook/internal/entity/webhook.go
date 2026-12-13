@@ -5,6 +5,7 @@
 package entity
 
 import (
+	"errors"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -12,6 +13,10 @@ import (
 
 // ErrNotFound is what is not there, or is not the caller's: the server's own.
 var ErrNotFound = addon.ErrNotFound
+
+// ErrConflict is a change to a webhook that was changed since it was read:
+// turned off by the server for failing, or its secret rotated.
+var ErrConflict = errors.New("the webhook was changed meanwhile; reload it and try again")
 
 // Webhook is an endpoint a workspace sends its events to.
 type Webhook struct {

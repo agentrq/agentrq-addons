@@ -55,20 +55,49 @@ func (r *repository) ListWebhooks(ctx context.Context, workspaceID int64) ([]mod
 	return ws, err
 }
 
-// UpdateWebhook saves what a person may change of a webhook, and returns
-// ErrNotFound when it is gone. Its delivery outcome is written only by
-// RecordWebhookAttempt.
-func (r *repository) UpdateWebhook(ctx context.Context, w model.Webhook) error {
-	res := r.conn(ctx).Model(&model.Webhook{}).Where("id = ? AND workspace_id = ?", w.ID, w.WorkspaceID).
-		Updates(map[string]any{
-			"url": w.URL, "description": w.Description, "events": w.Events, "enabled": w.Enabled,
-			"disabled_reason": w.DisabledReason, "failing_since": w.FailingSince, "secret": w.Secret,
-			"prev_secret": w.PrevSecret, "prev_secret_until": w.PrevSecretUntil, "updated_at": w.UpdatedAt,
-		})
-	if res.Error == nil && res.RowsAffected == 0 {
-		return ErrNotFound
+// UpdateWebhook writes a person's change to a webhook: only the fields it
+// sets, so it cannot undo what an attempt or a rotation wrote meanwhile. It
+// returns ErrNotFound when the webhook is gone, and ErrConflict when it was
+// turned the way the change turns it since it was read.
+func (r *repository) UpdateWebhook(ctx context.Context, id, workspaceID int64, ch model.WebhookChange) error {
+	set := map[string]any{"updated_at": ch.UpdatedAt}
+	q := r.conn(ctx).Model(&model.Webhook{}).Where("id = ? AND workspace_id = ?", id, workspaceID)
+	if ch.URL != nil {
+		set["url"] = *ch.URL
 	}
-	return res.Error
+	if ch.Description != nil {
+		set["description"] = *ch.Description
+	}
+	if ch.Events != nil {
+		set["events"] = *ch.Events
+	}
+	if ch.Enabled != nil {
+		// Off by hand is not failing, and on again starts afresh.
+		set["enabled"], set["disabled_reason"], set["failing_since"] = *ch.Enabled, "", nil
+		q = q.Where("enabled = ?", !*ch.Enabled)
+	}
+	return r.changed(ctx, id, workspaceID, q.Updates(set))
+}
+
+// RotateWebhookSecret replaces a webhook's secret, from the one it was read
+// with, which keeps signing until until. It returns ErrNotFound when the
+// webhook is gone, and ErrConflict when another rotation came first.
+func (r *repository) RotateWebhookSecret(ctx context.Context, id, workspaceID int64, from, to string, until, at time.Time) error {
+	res := r.conn(ctx).Model(&model.Webhook{}).Where("id = ? AND workspace_id = ? AND secret = ?", id, workspaceID, from).
+		Updates(map[string]any{"secret": to, "prev_secret": from, "prev_secret_until": until, "updated_at": at})
+	return r.changed(ctx, id, workspaceID, res)
+}
+
+// changed says why a guarded update changed nothing: the webhook is gone,
+// or no longer as it was read.
+func (r *repository) changed(ctx context.Context, id, workspaceID int64, res *gorm.DB) error {
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+	if _, err := r.GetWebhook(ctx, id, workspaceID); err != nil {
+		return err
+	}
+	return ErrConflict
 }
 
 // DeleteWebhook removes a webhook and its log, and returns ErrNotFound when
@@ -87,19 +116,23 @@ func (r *repository) DeleteWebhook(ctx context.Context, id, workspaceID int64) e
 }
 
 // RecordWebhookAttempt notes an attempt on its webhook: a success clears
-// its failure clock, a failure starts it unless it runs. A failure turns
-// the webhook off when the clock started before disableBefore, and reports
-// true only to the one update that did.
-func (r *repository) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore time.Time) (bool, error) {
+// its failure clock, a failure starts it unless it runs. It runs only while
+// the failures are one stretch: a failure after no attempt since
+// staleBefore starts it again, so failures days apart never add up. A
+// failure turns the webhook off when the clock started before
+// disableBefore, and reports true only to the one update that did.
+func (r *repository) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error) {
 	db := r.conn(ctx)
 	if ok {
 		return false, db.Model(&model.Webhook{}).Where("id = ?", id).Updates(map[string]any{
 			"last_delivery_at": at, "last_status": model.WebhookDeliverySucceeded, "failing_since": nil,
 		}).Error
 	}
+	// An UPDATE reads every column as it was before it: last_delivery_at
+	// here is the previous attempt's.
 	err := db.Model(&model.Webhook{}).Where("id = ?", id).Updates(map[string]any{
 		"last_delivery_at": at, "last_status": model.WebhookDeliveryFailed,
-		"failing_since": gorm.Expr("COALESCE(failing_since, ?)", at),
+		"failing_since": gorm.Expr("CASE WHEN failing_since IS NULL OR last_delivery_at IS NULL OR last_delivery_at < ? THEN ? ELSE failing_since END", staleBefore, at),
 	}).Error
 	if err != nil {
 		return false, err

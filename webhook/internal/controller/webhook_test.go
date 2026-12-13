@@ -169,6 +169,65 @@ func TestUpdateChangesWhatItSets(t *testing.T) {
 	}
 }
 
+// A change made while the server turns the webhook off for failing keeps
+// it off: it writes only what it changed.
+func TestAnUpdateDoesNotTurnBackOnAWebhookTheServerTurnedOff(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://x.io", "*")
+	row := f.webhook(t, w.ID)
+	f.repo.db.Model(&model.Webhook{}).Where("id = ?", w.ID).Updates(map[string]any{"enabled": false, "disabled_reason": DisabledFailing})
+	f.repo.read(row) // the change read the webhook still on
+	got, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Description: ptr("renamed"), Enabled: ptr(true)})
+	if err != nil || got.Description != "renamed" {
+		t.Fatalf("update = %+v, %v", got, err)
+	}
+	if after := f.webhook(t, w.ID); after.Enabled || after.DisabledReason != DisabledFailing || after.Description != "renamed" {
+		t.Errorf("after = %+v", after)
+	}
+	// Turned off by hand from the same stale read: the server came first.
+	f.repo.read(row)
+	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(false)}); !errors.Is(err, entity.ErrConflict) {
+		t.Errorf("turning off a webhook already off = %v", err)
+	}
+}
+
+// Two creates at once both pass the count; the one past the cap takes
+// itself back.
+func TestTwoCreatesAtOnceKeepTheCap(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	f.repo.counts = []int64{MaxPerWorkspace - 1, MaxPerWorkspace + 1}
+	url, events := "https://x.io", []string{"*"}
+	_, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: &url, Events: &events})
+	wantWebhookError(t, err, "up to 10 webhooks")
+	var n int64
+	f.repo.db.Model(&model.Webhook{}).Count(&n)
+	if n != 0 {
+		t.Errorf("%d stored", n)
+	}
+	f.repo.counts = []int64{MaxPerWorkspace - 1, MaxPerWorkspace + 1}
+	f.repo.failOn("DeleteWebhook", errDown)
+	if _, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: &url, Events: &events}); !errors.Is(err, errDown) {
+		t.Errorf("take back failing = %v", err)
+	}
+}
+
+func TestTwoRotationsAtOnceKeepOneSecret(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://x.io", "*")
+	row := f.webhook(t, w.ID)
+	first, err := f.c.RotateSecret(ctx, owner, wsID, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.repo.read(row) // the second read the secret before the first wrote
+	if _, err := f.c.RotateSecret(ctx, owner, wsID, w.ID); !errors.Is(err, entity.ErrConflict) {
+		t.Fatalf("second rotation = %v", err)
+	}
+	if got, _ := f.c.RevealSecret(ctx, owner, wsID, w.ID); got.Secret != first.Secret {
+		t.Errorf("secret = %q, want the first rotation's", got.Secret)
+	}
+}
+
 func TestDeleteRemovesTheWebhookAndItsLog(t *testing.T) {
 	f, ctx := setup(t), context.Background()
 	w := f.create(t, "https://x.io", "*")
@@ -215,7 +274,7 @@ func TestRotateSecretKeepsTheOldOneSigningForADay(t *testing.T) {
 	if _, err := f.c.secrets(row); err == nil {
 		t.Error("an unreadable previous secret was read")
 	}
-	f.repo.failOn("UpdateWebhook", errDown)
+	f.repo.failOn("RotateWebhookSecret", errDown)
 	if _, err := f.c.RotateSecret(ctx, owner, wsID, w.ID); !errors.Is(err, errDown) {
 		t.Errorf("down: err = %v", err)
 	}

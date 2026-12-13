@@ -42,6 +42,29 @@ type repo struct {
 	db   *gorm.DB
 	mu   sync.Mutex
 	fail map[string]error
+	// counts are what the next CountWebhooks return, before the real count.
+	counts []int64
+	// stale is what the next GetWebhook returns: a read made before a
+	// change that raced it.
+	stale *model.Webhook
+}
+
+// read makes the next GetWebhook return w, as read before a change.
+func (r *repo) read(w model.Webhook) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stale = &w
+}
+
+func (r *repo) GetWebhook(ctx context.Context, id, ws int64) (model.Webhook, error) {
+	r.mu.Lock()
+	stale := r.stale
+	r.stale = nil
+	r.mu.Unlock()
+	if stale != nil {
+		return *stale, nil
+	}
+	return r.Repository.GetWebhook(ctx, id, ws)
 }
 
 func (r *repo) err(name string) error {
@@ -67,6 +90,14 @@ func (r *repo) CountWebhooks(ctx context.Context, id int64) (int64, error) {
 	if err := r.err("CountWebhooks"); err != nil {
 		return 0, err
 	}
+	r.mu.Lock()
+	if len(r.counts) > 0 {
+		n := r.counts[0]
+		r.counts = r.counts[1:]
+		r.mu.Unlock()
+		return n, nil
+	}
+	r.mu.Unlock()
 	return r.Repository.CountWebhooks(ctx, id)
 }
 
@@ -84,11 +115,18 @@ func (r *repo) ListWebhooks(ctx context.Context, id int64) ([]model.Webhook, err
 	return r.Repository.ListWebhooks(ctx, id)
 }
 
-func (r *repo) UpdateWebhook(ctx context.Context, w model.Webhook) error {
+func (r *repo) UpdateWebhook(ctx context.Context, id, ws int64, ch model.WebhookChange) error {
 	if err := r.err("UpdateWebhook"); err != nil {
 		return err
 	}
-	return r.Repository.UpdateWebhook(ctx, w)
+	return r.Repository.UpdateWebhook(ctx, id, ws, ch)
+}
+
+func (r *repo) RotateWebhookSecret(ctx context.Context, id, ws int64, from, to string, until, at time.Time) error {
+	if err := r.err("RotateWebhookSecret"); err != nil {
+		return err
+	}
+	return r.Repository.RotateWebhookSecret(ctx, id, ws, from, to, until, at)
 }
 
 func (r *repo) DeleteWebhook(ctx context.Context, id, ws int64) error {
@@ -98,11 +136,11 @@ func (r *repo) DeleteWebhook(ctx context.Context, id, ws int64) error {
 	return r.Repository.DeleteWebhook(ctx, id, ws)
 }
 
-func (r *repo) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, before time.Time) (bool, error) {
+func (r *repo) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, before, stale time.Time) (bool, error) {
 	if err := r.err("RecordWebhookAttempt"); err != nil {
 		return false, err
 	}
-	return r.Repository.RecordWebhookAttempt(ctx, id, at, ok, before)
+	return r.Repository.RecordWebhookAttempt(ctx, id, at, ok, before, stale)
 }
 
 func (r *repo) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error {
@@ -367,7 +405,7 @@ func setup(t *testing.T) fixture {
 	h := newHost()
 	clk := &clock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
 	c := New(Params{
-		Repository: r, Host: h.addon(), Queue: q, Limiter: limiter{allow: true},
+		Repository: r, Host: h.addon(), Queue: q, Held: t.TempDir(), Limiter: limiter{allow: true},
 		Settings: Settings{AllowPrivateNetworks: true}, Now: clk.now,
 	}).(*controller)
 	// Every host but the test's own servers is an endpoint that verifies.

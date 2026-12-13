@@ -19,13 +19,27 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   `workspace.deleted` would reach nobody.
 - **The message lives only in its queue job, never in the database.** A
   delivery row is its status alone (the last HTTP code, 0 before an
-  attempt, -1 for no answer), kept 3 days. So there is no redeliver, and
-  a crash between a send and its status write can send twice: receivers
-  drop a `webhook-id` they have seen.
+  attempt, -1 for no answer, -2 skipped), kept 3 days. So there is no
+  redeliver, and a crash between a send and its status write can send
+  twice: receivers drop a `webhook-id` they have seen.
+- **A job taken off its queue is held in a file until it is done, never
+  pushed back.** fq gives a job up when it is popped, and a retry can wait
+  10 hours: in memory only, a crash would lose it, and pushing it back on a
+  stop would put it behind later jobs in a queue read as due in order.
+- **Workers never send; a lane per webhook does**, 2 at a time and 256
+  waiting at most, so one slow endpoint cannot take every sender.
 - **An event code is stored, so it is never renumbered or reused.** A new
   event takes the next code; a test pins a few.
 - **A webhook failing for a day is turned off once, and its owner emailed.**
-  `failing_since` is set by the first failure and cleared by any success.
+  `failing_since` is set by the first failure and cleared by any success,
+  and restarts after a gap longer than the longest retry wait: failures
+  days apart are no stretch, and must not turn a webhook off at once.
+- **A person's change writes only the columns it changed**, guarded by the
+  state it read, so it cannot turn back on a webhook the server just turned
+  off, or undo a rotation; it answers 409 instead.
+- **An expired license key never stops a start.** AgentRQ runs `Check` at
+  every start, not only at save: it refuses a forged key, and the log says
+  one has ended.
 - **Turning a webhook on, or moving it while on, checks its endpoint**: a
   signed `webhook.verification` must come back with its challenge. Without
   the echo, any URL that answers 2xx — someone else's — could be flooded.

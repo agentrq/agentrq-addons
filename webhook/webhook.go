@@ -9,6 +9,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -71,8 +72,10 @@ var (
 )
 
 // check refuses a block an admin may not save: one whose license key is
-// set and does not verify. Which server the key is for is checked at the
-// start, where the server's host is known.
+// set and is not genuine, or not for this add-on. AgentRQ runs it at every
+// start too, so a key that has merely ended passes: it must not stop the
+// server, and the start logs it. Which server the key is for is checked at
+// the start, where the server's host is known.
 func check(c addon.Config) error {
 	var cfg config
 	if err := c.Populate(block, &cfg); err != nil {
@@ -82,6 +85,9 @@ func check(c addon.Config) error {
 		return nil
 	}
 	_, err := checkLicense(cfg.LicenseKey, now())
+	if errors.Is(err, license.ErrNotCurrent) {
+		return nil
+	}
 	return err
 }
 
@@ -128,12 +134,34 @@ var openQueue = func(dir string) (fq.FileQueue, error) {
 	return fq.New(fq.Params{Path: dir, Queues: webhookctrl.Queues})
 }
 
+// stop waits for the controller to finish, or for ctx, then closes the
+// queue. What it cuts short stays held on disk for the next start.
+func stop(ctx context.Context, ctrl webhookctrl.Controller, queue fq.FileQueue) error {
+	done := make(chan struct{})
+	go func() {
+		ctrl.Wait()
+		close(done)
+	}()
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	queue.Close(ctx)
+	return err
+}
+
 func build(h addon.Host) (addon.Parts, error) {
 	var cfg config
 	if err := h.Config.Populate(block, &cfg); err != nil {
 		return addon.Parts{}, err
 	}
 	licensed(cfg.LicenseKey, h.Origin)
+	heldDir := filepath.Join(h.DataDir, "held")
+	if err := os.MkdirAll(heldDir, 0o700); err != nil {
+		return addon.Parts{}, fmt.Errorf("webhook held deliveries: %w", err)
+	}
 	queue, err := openQueue(h.DataDir)
 	if err != nil {
 		return addon.Parts{}, fmt.Errorf("webhook queue: %w", err)
@@ -142,15 +170,14 @@ func build(h addon.Host) (addon.Parts, error) {
 		Repository: repository.New(h.DB),
 		Host:       h,
 		Queue:      queue,
+		Held:       heldDir,
 		Settings:   webhookctrl.Settings{AllowPrivateNetworks: cfg.AllowPrivateNetworks},
 	})
 	return addon.Parts{
 		Routes: handler.Routes(ctrl, h.UserID),
 		Start:  ctrl.Start,
 		Stop: func(ctx context.Context) error {
-			ctrl.Wait()
-			queue.Close(ctx)
-			return nil
+			return stop(ctx, ctrl, queue)
 		},
 	}, nil
 }

@@ -97,6 +97,8 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		code, msg = http.StatusNotFound, "not found"
+	case errors.Is(err, entity.ErrConflict):
+		code, msg = http.StatusConflict, entity.ErrConflict.Error()
 	case errors.As(err, &webhookErr):
 		code, msg = http.StatusUnprocessableEntity, webhookErr.Message
 		if webhookErr.Throttled {

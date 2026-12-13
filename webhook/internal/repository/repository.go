@@ -16,6 +16,9 @@ import (
 // ErrNotFound is a webhook or delivery that is not there.
 var ErrNotFound = entity.ErrNotFound
 
+// ErrConflict is a change to a webhook changed since it was read.
+var ErrConflict = entity.ErrConflict
+
 // repository works on the server's database, in the transaction ctx carries.
 type repository struct {
 	db func(ctx context.Context) *gorm.DB

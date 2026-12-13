@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,9 +53,11 @@ type (
 func (e err) Error() string { return string(e) }
 
 const (
-	ErrNoKey           err = "no license key"
-	ErrNotThisAddOn    err = "the license does not cover the webhook add-on"
-	ErrNotThisServer   err = "the license is for another server"
+	ErrNoKey         err = "no license key"
+	ErrNotThisAddOn  err = "the license does not cover the webhook add-on"
+	ErrNotThisServer err = "the license is for another server"
+	// ErrNotCurrent is a key that is genuine but has ended, or not begun.
+	ErrNotCurrent      err = "the license is not current"
 	errMalformedPublic err = "the license public key is malformed"
 )
 
@@ -96,6 +99,9 @@ func Check(token string, now time.Time) (License, error) {
 	_, e := jwtv5.ParseWithClaims(token, &c, func(*jwtv5.Token) (any, error) { return key, nil },
 		jwtv5.WithValidMethods([]string{jwtv5.SigningMethodEdDSA.Alg()}),
 		jwtv5.WithTimeFunc(func() time.Time { return now }))
+	if errors.Is(e, jwtv5.ErrTokenExpired) || errors.Is(e, jwtv5.ErrTokenNotValidYet) {
+		return License{}, fmt.Errorf("license key: %w: %w", ErrNotCurrent, e)
+	}
 	if e != nil {
 		return License{}, fmt.Errorf("license key: %w", e)
 	}
