@@ -145,3 +145,18 @@ jobs:
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
               --notes "AgentRQ $AGENTRQ with the add-ons built in: image \`agentrq-pro:$IMAGE\`."
           fi
+
+      # agentrq-desktop builds the add-ons' screens in, from the agentrq-pro
+      # release on the agentrq release it pairs with: this is when it can.
+      # Without the token it only warns: its daily run finds the release.
+      - name: Tell agentrq-desktop
+        env:
+          GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::AGENTRQ_PRO_BOT_TOKEN is not set: agentrq-desktop finds $TAG on its daily run."
+            exit 0
+          fi
+          gh api repos/agentrq/agentrq-desktop/dispatches -f event_type=agentrq-pro-release -f "client_payload[tag]=$TAG"
+          echo "Told agentrq-desktop of $TAG" >> "$GITHUB_STEP_SUMMARY"

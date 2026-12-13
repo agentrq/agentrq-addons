@@ -109,9 +109,13 @@ and the image's labels name the agentrq version too.
   checks pass, which releases the next patch. When a check fails it stays
   open, and nothing ships on that release until the add-ons are fixed on its
   branch. A daily run catches a release it missed.
-- It needs the `AGENTRQ_PRO_BOT_TOKEN` secret, here and in agentrq: a
-  fine-grained token with contents and pull requests write on this
-  repository. agentrq-desktop follows agentrq's releases with it too. A pull request the workflow's own token opens runs no checks.
+- **The desktop app builds the add-ons' screens in**, from the release on
+  the agentrq version it pairs with: each release tells agentrq-desktop it is
+  out, and its Follow agentrq workflow pairs with it.
+- It needs the `AGENTRQ_PRO_BOT_TOKEN` secret, here, in agentrq and in
+  agentrq-desktop: a fine-grained token with contents and pull requests write
+  on this repository and agentrq-desktop. A pull request the workflow's own
+  token opens runs no checks.
 
 ## License
 
