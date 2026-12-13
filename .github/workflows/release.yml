@@ -1,12 +1,34 @@
 name: Release
 
-# Publishes AgentRQ with every add-on here built in, as the image
-# agentrq-pro, on a v* tag. The tag names this repository's release; the
-# image's labels name the agentrq commit it pins.
+# Every change merged to main is a release: AgentRQ with every add-on here
+# built in, as the image agentrq-pro. Pro has a version of its own, vX.Y.Z:
+# each release bumps its patch, or the part a merged pull request's `minor`
+# or `major` label names; the first is v0.1.0. The image is tagged
+# v<version>-<the pinned agentrq commit, short>, always an agentrq release,
+# and latest moves to it.
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    # What changes no image: docs, CI, the end-to-end specs, tests.
+    paths-ignore:
+      - '**/*.md'
+      - '.github/**'
+      - 'qa/**'
+      - '**/qa/**'
+      - '**/*_test.go'
+      - '**/test/**'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: The part of the version to bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+# One at a time, in order: each bumps the version the one before it tagged.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -18,11 +40,56 @@ jobs:
   release:
     name: Docker image
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          fetch-depth: 0
+
+      - name: Name the release
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          # Fails unless the pin is an agentrq release.
+          agentrq=$(sh scripts/pinned-release.sh)
+          sha=$(git -C agentrq rev-parse HEAD)
+          releases() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1; }
+          # A rerun on a commit already released keeps its version.
+          tag=$(git tag --points-at HEAD 'v*' | releases || true)
+          if [ -z "$tag" ]; then
+            last=$(git tag -l 'v*' | releases || true)
+            if [ -z "$last" ]; then
+              tag=v0.1.0
+            else
+              if [ -z "$BUMP" ]; then
+                labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].labels[].name' || true)
+                BUMP=patch
+                echo "$labels" | grep -qx minor && BUMP=minor
+                echo "$labels" | grep -qx major && BUMP=major
+              fi
+              major=$(echo "${last#v}" | cut -d. -f1)
+              minor=$(echo "${last#v}" | cut -d. -f2)
+              patch=$(echo "${last#v}" | cut -d. -f3)
+              case "$BUMP" in
+                major) tag="v$((major + 1)).0.0" ;;
+                minor) tag="v$major.$((minor + 1)).0" ;;
+                *) tag="v$major.$minor.$((patch + 1))" ;;
+              esac
+            fi
+          fi
+          image="$tag-$(echo "$sha" | cut -c1-7)"
+          {
+            echo "agentrq=$agentrq"
+            echo "sha=$sha"
+            echo "tag=$tag"
+            echo "image=$image"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag on agentrq $agentrq: agentrq-pro:$image" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -36,20 +103,18 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Name the agentrq commit
-        id: agentrq
-        run: echo "sha=$(git -C agentrq rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-pro
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ steps.version.outputs.image }}
+            type=raw,value=latest
           labels: |
-            com.agentrq.agentrq.revision=${{ steps.agentrq.outputs.sha }}
+            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
+            com.agentrq.agentrq.version=${{ steps.version.outputs.agentrq }}
+            com.agentrq.agentrq.revision=${{ steps.version.outputs.sha }}
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0 AND (AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial)
 
       - name: Build and push
@@ -62,3 +127,21 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Tagged once the image is out, so a failed build uses up no version.
+      # The workflow's token starts no workflow, so the tag starts none.
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          AGENTRQ: ${{ steps.version.outputs.agentrq }}
+          IMAGE: ${{ steps.version.outputs.image }}
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
+              --notes "AgentRQ $AGENTRQ with the add-ons built in: image \`agentrq-pro:$IMAGE\`."
+          fi

@@ -16,6 +16,21 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  pin:
+    name: agentrq pin is a release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      # main ships every change, so it only ever pins an agentrq release. A
+      # pull request may pin an unreleased commit while it waits on agentrq,
+      # but this stays red until it pins the release.
+      - name: Check the agentrq pin
+        run: sh scripts/pinned-release.sh
+
   test:
     name: Test and build
     runs-on: ubuntu-latest
