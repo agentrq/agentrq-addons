@@ -1,9 +1,9 @@
 name: CodeQL
 
-# Analyses only the languages the repository holds, so a language with no
+# Analyzes only the languages the repository holds, so a language with no
 # files yet does not fail the run with "no source code seen".
 #
-# Go is analysed apart, from a build: the add-ons compile only beside the
+# Go is analyzed apart, from a build: the add-ons compile only beside the
 # agentrq submodule, linked in as the Test workflow does.
 on:
   push:
