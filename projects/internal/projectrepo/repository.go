@@ -1,0 +1,100 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package projectrepo stores teams' projects and issues. It shares
+// AgentRQ's database, reading AgentRQ's own tables through coremodel's rows,
+// and adds to AgentRQ's own changes through its hooks (hooks.go), in their
+// transactions.
+package projectrepo
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// Repository is the projects' and issues' store.
+type Repository interface {
+	GetTeamMember(ctx context.Context, teamID, userID int64) (coremodel.TeamMember, error)
+	TaskIssue(ctx context.Context, taskID int64) (int64, error)
+	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
+	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error)
+	ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error)
+	ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error)
+	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error)
+	CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (ProjectRow, bool, error)
+	CreateProjectWithWorkspace(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw projectmodel.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, bool, error)
+	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
+	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
+	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
+	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
+	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
+	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
+	DeleteProject(ctx context.Context, ch ProjectChange) error
+	CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error)
+	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
+	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
+	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
+	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
+	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
+	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
+	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
+	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
+	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
+	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
+	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error)
+	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]ProjectWorkerRow, error)
+	CreateIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error)
+	GetIssue(ctx context.Context, userID, teamID, issueID int64) (IssueRow, error)
+	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (IssueRow, error)
+	SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRow, error)
+	CountSubIssues(ctx context.Context, parentIDs []int64) ([]SubIssueCount, error)
+	ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error)
+	ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error)
+	UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error)
+	DeleteIssue(ctx context.Context, ch IssueChange) error
+	// StoreIssueTask puts t, a task AgentRQ is creating in tx, on an issue.
+	StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Task, w IssueWork) (IssueWorkResult, error)
+	UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID int64) error
+	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]projectmodel.Issue, error)
+	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error)
+	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
+	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
+	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
+	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
+	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error
+	ListIssueBlockers(ctx context.Context, issueID int64) (blockedBy, blocks []IssueBlockerRow, err error)
+	CountOpenBlockers(ctx context.Context, issueIDs []int64) ([]OpenBlockerCount, error)
+	// CreateTriggeredIssue creates an event trigger's issue in its project's
+	// team, as CreateIssue does.
+	CreateTriggeredIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error)
+	// CheckTrigger refuses a trigger into a project its owner may not
+	// make issues in.
+	CheckTrigger(ctx context.Context, userID, projectID int64) error
+	// DeleteTrigger deletes a trigger into a project, by its id.
+	DeleteTrigger(ctx context.Context, triggerID int64) error
+	// ListEventIssues is the issues an event's triggers created, in the
+	// teams userID is in.
+	ListEventIssues(ctx context.Context, userID, eventID int64) ([]IssueRow, error)
+}
+
+type repository struct {
+	db     func(ctx context.Context) *gorm.DB
+	caller func(ctx context.Context) addon.Caller
+}
+
+// New is the store over AgentRQ's database, db, whose changes are put
+// down to who caller says makes them.
+func New(db func(ctx context.Context) *gorm.DB, caller func(ctx context.Context) addon.Caller) Repository {
+	return &repository{db: db, caller: caller}
+}
+
+func (r *repository) conn(ctx context.Context) *gorm.DB {
+	return r.db(ctx).WithContext(ctx)
+}

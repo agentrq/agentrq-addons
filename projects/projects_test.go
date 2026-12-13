@@ -1,0 +1,340 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package projects
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/license"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
+	"github.com/agentrq/agentrq-pro/projects/internal/ratelimit"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+)
+
+// yamlConfig is a block read from YAML, or a failure.
+type yamlConfig struct {
+	yaml string
+	err  error
+}
+
+func (c yamlConfig) Populate(block string, v any) error {
+	if c.err != nil {
+		return c.err
+	}
+	if block != "projects" {
+		return errors.New("read the " + block + " block")
+	}
+	return yaml.Unmarshal([]byte(c.yaml), v)
+}
+
+func TestItRegisters(t *testing.T) {
+	var got *addon.AddOn
+	for _, a := range addon.Registered() {
+		if a.Name == "projects" {
+			got = &a
+		}
+	}
+	if got == nil {
+		t.Fatal("the projects add-on is not registered")
+	}
+	if got.Block != "projects" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" ||
+		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 10 || len(got.Telemetry) == 0 ||
+		got.Hooks.TaskChanged == nil || got.Hooks.MemberLeaving == nil {
+		t.Errorf("registered as %+v", *got)
+	}
+	if !strings.Contains(string(got.Defaults), "enabled: ${AGENTRQ_PROJECTS_ENABLED:false}") ||
+		!strings.Contains(string(got.Defaults), "licenseKey: ${AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY:}") {
+		t.Errorf("defaults = %s", got.Defaults)
+	}
+}
+
+// fakeLicense makes a key "good" a license for agentrq.example.com, and
+// any other a refusal.
+func fakeLicense(t *testing.T, until time.Time) {
+	t.Helper()
+	real := checkLicense
+	t.Cleanup(func() { checkLicense = real })
+	checkLicense = func(key string, _ time.Time) (license.License, error) {
+		switch key {
+		case "good":
+		case "ended":
+			return license.License{}, fmt.Errorf("license key: %w", license.ErrNotCurrent)
+		default:
+			return license.License{}, license.ErrNotThisAddOn
+		}
+		return license.License{Type: "commercial", ServerName: "agentrq.example.com", AddOns: []string{"projects"}, ExpiresAt: until}, nil
+	}
+}
+
+func TestCheck(t *testing.T) {
+	fakeLicense(t, time.Time{})
+	for block, ok := range map[string]bool{
+		"maxPerTeam: 3":      true,
+		"licenseKey: good":   true,
+		"licenseKey: ended":  true,
+		"licenseKey: '  '":   true,
+		"licenseKey: forged": false,
+		"maxPerTeam: -1":     false,
+		"maxPerTeam: [1]":    false,
+	} {
+		if err := check(yamlConfig{yaml: block}); (err == nil) != ok {
+			t.Errorf("%q: err = %v", block, err)
+		}
+	}
+}
+
+func TestLicensed(t *testing.T) {
+	fakeLicense(t, time.Time{})
+	for _, c := range []struct {
+		key, origin string
+		want        bool
+	}{
+		{"", "https://agentrq.example.com", false},
+		{"forged", "https://agentrq.example.com", false},
+		{"ended", "https://agentrq.example.com", false},
+		{"good", "https://other.example.com", false},
+		{"good", "https://agentrq.example.com:8443", true},
+		{"good", "%zz", false},
+	} {
+		if got := licensed(c.key, c.origin); got != c.want {
+			t.Errorf("licensed(%q, %q) = %v", c.key, c.origin, got)
+		}
+	}
+	fakeLicense(t, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	if !licensed("good", "https://agentrq.example.com") {
+		t.Error("a license that ends was refused")
+	}
+}
+
+func TestBuildRefusesABadBlock(t *testing.T) {
+	if _, err := build(addon.Host{Config: yamlConfig{yaml: "maxPerTeam: -1"}}); err == nil {
+		t.Error("a negative cap was built")
+	}
+}
+
+// openDB is a SQLite database with AgentRQ's schema and the add-on's
+// tables. Alice (1) is in team 10, whose key is ENG, with project 20;
+// project 21 is archived; Dave (3) is in no team.
+func openDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "p.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
+		&gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := addontest.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(AddOn.Models...); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, row := range []any{
+		&coremodel.User{ID: 1, Name: "Alice", Email: "alice@example.com"},
+		&coremodel.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
+		&coremodel.Team{ID: 10, Name: "core", Version: 1},
+		&coremodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
+		&projectmodel.TeamKey{TeamID: 10, IssueKey: "ENG"},
+		&projectmodel.Project{ID: 20, TeamID: 10, Name: "Launch", NameKey: "launch", Status: projectmodel.ProjectStatusOngoing, CreatedAt: now, UpdatedAt: now, Version: 1},
+		&projectmodel.Project{ID: 21, TeamID: 10, Name: "Old", NameKey: "old", Status: projectmodel.ProjectStatusArchived, CreatedAt: now, UpdatedAt: now, Version: 1},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// host is the server's host over db, with the live stream recorded.
+func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
+	var next atomic.Int64
+	next.Store(5000)
+	var live []addon.LiveEvent
+	return addon.Host{
+		Config:       yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
+		DB:           func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
+		NextID:       func() int64 { return next.Add(1) },
+		Origin:       "https://agentrq.example.com",
+		UserID:       func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Caller:       func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
+		Count:        func(context.Context, addon.Count) {},
+		Live:         func(_ int64, e addon.LiveEvent) { live = append(live, e) },
+		Listening:    func(int64) bool { return true },
+		AnyListening: func() bool { return true },
+		Events: func(ctx context.Context) (<-chan addon.Event, error) {
+			ch := make(chan addon.Event)
+			go func() { <-ctx.Done(); close(ch) }()
+			return ch, nil
+		},
+		CreateTask: func(context.Context, addon.NewTask, func(*gorm.DB, addon.Task) error) (addon.Task, error) {
+			return addon.Task{}, errors.New("not here")
+		},
+	}, &live
+}
+
+func TestBuild(t *testing.T) {
+	fakeLicense(t, time.Time{})
+	db := openDB(t)
+	h, live := host(t, db)
+	parts, err := build(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parts.Routes == nil || parts.Start == nil || parts.Messages == nil || parts.Triggers == nil ||
+		len(parts.WorkspaceTools) != 2 || len(parts.SupervisorTools) != 2 || parts.SupervisorInstructions == "" || parts.WorkspaceGet.Text == nil {
+		t.Fatalf("parts = %+v", parts)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := parts.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Built, the hooks tell the team's open pages of what they changed.
+	if err := AddOn.Hooks.MemberLeaving(db.WithContext(ctx), 10, 3, 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(*live) != 1 || (*live)[0].Type != "team.project.updated" || (*live)[0].TeamID != 10 {
+		t.Errorf("a member leaving told %+v", *live)
+	}
+	*live = nil
+
+	app := fiber.New()
+	parts.Routes(app)
+	req := httptest.NewRequest(http.MethodGet, "/teams/"+monoflake.ID(10).String()+"/issue-key", nil)
+	req.Header.Set("X-Test-User", monoflake.ID(1).String())
+	resp, err := app.Test(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Errorf("the issue key answered %v, %v", resp, err)
+	}
+
+	// A trigger into a project creates its issues, which the event lists.
+	tr := parts.Triggers
+	if tr.Kind != "project" || tr.Key != "issues" {
+		t.Errorf("the trigger target is %q %q", tr.Kind, tr.Key)
+	}
+	for what, c := range map[string]struct {
+		trigger addon.Trigger
+		want    error
+	}{
+		"Alice's into her team's project": {addon.Trigger{UserID: 1, TargetID: 20}, nil},
+		"Dave's":                          {addon.Trigger{UserID: 3, TargetID: 20}, projectentity.ErrNotFound},
+		"into no project":                 {addon.Trigger{UserID: 1, TargetID: 99}, projectentity.ErrNotFound},
+		"into an archived one":            {addon.Trigger{UserID: 1, TargetID: 21}, errArchived},
+	} {
+		if err := tr.Check(ctx, c.trigger); !errors.Is(err, c.want) {
+			t.Errorf("checking %s: %v, want %v", what, err, c.want)
+		}
+	}
+	if err := tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 20}, "Deploy failed", "on main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 21}, "Deploy failed", ""); err == nil {
+		t.Error("an archived project took a triggered issue")
+	}
+	// One into a project gone since it was checked, or of an owner no longer
+	// in the team, is deleted as it fires; another kind's row is not touched.
+	for _, row := range []coremodel.EventTrigger{
+		{ID: 8, UserID: 1, EventID: 30, TargetKind: "project", TargetID: 99},
+		{ID: 9, UserID: 3, EventID: 30, TargetKind: "project", TargetID: 20},
+		{ID: 10, UserID: 1, EventID: 30, TargetKind: "board", TargetID: 99},
+	} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tg := range []addon.Trigger{{ID: 8, UserID: 1, EventID: 30, TargetID: 99}, {ID: 9, UserID: 3, EventID: 30, TargetID: 20}, {ID: 10, UserID: 1, EventID: 30, TargetID: 99}} {
+		if err := tr.Fire(ctx, tg, "Deploy failed", ""); err != nil {
+			t.Errorf("firing %d: %v", tg.ID, err)
+		}
+	}
+	var left []int64
+	db.Model(&coremodel.EventTrigger{}).Where("id IN ?", []int64{8, 9, 10}).Order("id").Pluck("id", &left)
+	if len(left) != 1 || left[0] != 10 {
+		t.Errorf("the triggers left are %v", left)
+	}
+	made, err := tr.Made(ctx, 1, 30)
+	issues, _ := made.([]projectview.Issue)
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("the event made %+v, %v", made, err)
+	}
+	// What the event's page reads of each, as AgentRQ sends it.
+	raw, _ := json.Marshal(made)
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if r := rows[0]; r["identifier"] != "ENG-1" || r["projectName"] != "Launch" || r["title"] != "Deploy failed" || r["status"] != "notstarted" ||
+		r["createdAt"] == nil || r["createdAt"] == "" || r["triggerId"] != monoflake.ID(30).String() {
+		t.Errorf("the event's issue is %v", r)
+	}
+	if made, err := tr.Made(ctx, 3, 30); err != nil || len(made.([]projectview.Issue)) != 0 {
+		t.Errorf("Dave sees %+v, %v", made, err)
+	}
+	if len(*live) == 0 || (*live)[0].Type != "team.issue.created" {
+		t.Errorf("the team was told %+v", *live)
+	}
+
+	sqlDB, _ := db.DB()
+	_ = sqlDB.Close()
+	if _, err := tr.Made(ctx, 1, 30); err == nil {
+		t.Error("a failed read was not passed on")
+	}
+}
+
+func TestCreateLimits(t *testing.T) {
+	l := createLimits{projects: ratelimit.NewBudget(1), issues: ratelimit.NewBudget(1)}
+	if !l.AllowProject(1) || !l.AllowIssue(1) {
+		t.Error("the first of each was held back")
+	}
+	if l.AllowProject(1) || l.AllowIssue(1) {
+		t.Error("a second in the same second went through")
+	}
+}
+
+// The issues name agents through the host, which knows a new agent before
+// its table does, and pass its failure on.
+func TestAgentNamesAskTheHost(t *testing.T) {
+	failing := errors.New("down")
+	names := agentNames(func(_ context.Context, ids []int64) (map[int64]string, error) {
+		if len(ids) == 1 && ids[0] == 7 {
+			return map[int64]string{7: "Claude Code"}, nil
+		}
+		return nil, failing
+	})
+	agents, models, err := names.Names(context.Background(), []int64{7}, []int64{9})
+	if err != nil || agents[7] != "Claude Code" || models != nil {
+		t.Errorf("named %v and %v, %v", agents, models, err)
+	}
+	if _, _, err := names.Names(context.Background(), []int64{8}, nil); !errors.Is(err, failing) {
+		t.Errorf("the failure is %v", err)
+	}
+}
