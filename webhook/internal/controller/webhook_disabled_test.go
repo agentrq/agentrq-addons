@@ -27,25 +27,21 @@ func (f fixture) disabled(t *testing.T, ds ...model.WebhookDelivery) model.Webho
 	return w
 }
 
+// The email gives what the attempt that turned the webhook off was
+// answered, not the log's newest delivery, which may not be sent yet.
 func TestTheOwnerIsEmailedThatAWebhookWasTurnedOff(t *testing.T) {
 	for name, tc := range map[string]struct {
-		deliveries []model.WebhookDelivery
-		fail       bool
-		want       string
+		status int16
+		want   string
 	}{
-		"with the last answer":   {[]model.WebhookDelivery{{ID: 29, WebhookID: 9, EventType: 1, Status: 200}, {ID: 30, WebhookID: 9, EventType: 1, Status: 503}}, false, "Last answer: HTTP 503 Service Unavailable"},
-		"with no answer":         {[]model.WebhookDelivery{{ID: 30, WebhookID: 9, EventType: 1, Status: model.WebhookDeliveryNoAnswer}}, false, "Last answer: no answer"},
-		"before an attempt":      {[]model.WebhookDelivery{{ID: 30, WebhookID: 9, EventType: 1, Status: model.WebhookDeliveryNotSent}}, false, "Last answer: none recorded"},
-		"with no delivery":       {nil, false, "Last answer: none recorded"},
-		"when the log is unread": {nil, true, "Last answer: none recorded"},
+		"with the last answer": {503, "Last answer: HTTP 503 Service Unavailable"},
+		"with no answer":       {model.WebhookDeliveryNoAnswer, "Last answer: no answer"},
+		"with none":            {model.WebhookDeliveryNotSent, "Last answer: none recorded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
-			w := f.disabled(t, tc.deliveries...)
-			if tc.fail {
-				f.repo.failOn("ListWebhookDeliveries", errDown)
-			}
-			f.c.notifyDisabled(context.Background(), w)
+			w := f.disabled(t, model.WebhookDelivery{ID: 31, WebhookID: 9, EventType: 1, Status: model.WebhookDeliveryNotSent})
+			f.c.notifyDisabled(context.Background(), w, tc.status)
 			sent := f.host.sent()
 			if len(sent) != 1 {
 				t.Fatalf("emailed %d", len(sent))
@@ -65,18 +61,18 @@ func TestNoEmailWhenTheWorkspaceCannotBeRead(t *testing.T) {
 	f := setup(t)
 	w := f.disabled(t)
 	f.host.set(func(h *host) { h.wsErr = errDown })
-	f.c.notifyDisabled(context.Background(), w)
+	f.c.notifyDisabled(context.Background(), w, 500)
 	if sent := f.host.sent(); len(sent) != 0 {
 		t.Errorf("emailed %+v", sent)
 	}
 	// An email the server cannot send is logged, nothing more.
 	f.host.set(func(h *host) { h.wsErr, h.emailErr = nil, errDown })
-	f.c.notifyDisabled(context.Background(), w)
+	f.c.notifyDisabled(context.Background(), w, 500)
 }
 
 func TestAnswerOf(t *testing.T) {
 	for status, want := range map[int16]string{
-		model.WebhookDeliveryNotSent: "", model.WebhookDeliveryNoAnswer: "no answer", 404: "HTTP 404 Not Found",
+		model.WebhookDeliveryNotSent: "", model.WebhookDeliverySkipped: "", model.WebhookDeliveryNoAnswer: "no answer", 404: "HTTP 404 Not Found",
 	} {
 		if got := answerOf(status); got != want {
 			t.Errorf("answerOf(%d) = %q", status, got)

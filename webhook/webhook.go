@@ -148,7 +148,8 @@ func stop(ctx context.Context, ctrl webhookctrl.Controller, queue fq.FileQueue) 
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
-	queue.Close(ctx)
+	// Closed whatever the deadline: it flushes what was pushed.
+	queue.Close(context.WithoutCancel(ctx))
 	return err
 }
 

@@ -27,7 +27,9 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   10 hours: in memory only, a crash would lose it, and pushing it back on a
   stop would put it behind later jobs in a queue read as due in order.
 - **Workers never send; a lane per webhook does**, 2 at a time and 256
-  waiting at most, so one slow endpoint cannot take every sender.
+  waiting at most, so one slow endpoint cannot take every sender. A job a
+  full lane turns away goes back on a queue with the attempts it had: a
+  held file is named by its due time too, so the two never clash.
 - **An event code is stored, so it is never renumbered or reused.** A new
   event takes the next code; a test pins a few.
 - **A webhook failing for a day is turned off once, and its owner emailed.**

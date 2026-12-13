@@ -35,19 +35,16 @@ const SettingsTab = "addon-webhook-webhooks"
 
 // notifyDisabled emails the owner of a webhook the server turned off for
 // failing, when the server sends email.
-func (c *controller) notifyDisabled(ctx context.Context, w model.Webhook) {
+// status is the attempt that turned it off.
+func (c *controller) notifyDisabled(ctx context.Context, w model.Webhook, status int16) {
 	ws, err := c.host.Workspace(ctx, w.WorkspaceID)
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", w.WorkspaceID).Msg("[webhook] failed to get the workspace of a turned off webhook")
 		return
 	}
-	var lastError string
-	if ds, err := c.repo.ListWebhookDeliveries(ctx, w.ID, 0, 1); err == nil && len(ds) > 0 {
-		lastError = answerOf(ds[0].Status)
-	}
 	var body strings.Builder
 	_ = webhookDisabledTemplate.Execute(&body, webhookDisabledData{ // strings only: it cannot fail
-		Workspace: ws.Name, URL: w.URL, Error: lastError,
+		Workspace: ws.Name, URL: w.URL, Error: answerOf(status),
 		Link: c.host.Origin + "/workspaces/" + idString(ws.ID) + "/settings?tab=" + SettingsTab + "&webhook=" + idString(w.ID),
 	})
 	ctx, cancel := context.WithTimeout(ctx, emailTimeout)

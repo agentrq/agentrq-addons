@@ -37,9 +37,10 @@ const (
 	tmpSuffix  = ".tmp"
 )
 
-// name is a job's file: its delivery and attempt.
+// heldName is a job's file: its delivery, attempt and due time, which a
+// job sent later with the same attempt does not share.
 func heldName(j job) string {
-	return strconv.FormatInt(j.id, 10) + "-" + strconv.Itoa(int(j.attempts)) + heldSuffix
+	return strconv.FormatInt(j.id, 10) + "-" + strconv.Itoa(int(j.attempts)) + "-" + strconv.FormatInt(j.due.UnixNano(), 10) + heldSuffix
 }
 
 // hold writes a job's file, and reports false for a job held already. A

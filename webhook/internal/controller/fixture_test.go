@@ -64,6 +64,9 @@ func (r *repo) GetWebhook(ctx context.Context, id, ws int64) (model.Webhook, err
 	if stale != nil {
 		return *stale, nil
 	}
+	if err := r.err("GetWebhook"); err != nil {
+		return model.Webhook{}, err
+	}
 	return r.Repository.GetWebhook(ctx, id, ws)
 }
 

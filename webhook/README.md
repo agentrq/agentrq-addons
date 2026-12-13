@@ -59,7 +59,7 @@ Each webhook has its own **signing secret** (`whsec_…`). **Reveal** shows it o
 
 A delivery succeeds when your endpoint answers 2xx within 15 seconds. AgentRQ never follows a redirect. A failed delivery is retried after 5 seconds, 5 minutes, 30 minutes, 2 hours, 5 hours and 10 hours, about 18 hours in all. A delivery waiting for a retry survives a restart of the server, and goes out when it was due.
 
-AgentRQ sends a webhook at most 2 deliveries at once, so a slow endpoint holds up only its own. If one has more than 256 deliveries waiting, the next is retried later, as if it had failed.
+AgentRQ sends a webhook at most 2 deliveries at once, so a slow endpoint holds up only its own. If one has more than 256 deliveries waiting, the next waits its turn and is sent later; that uses up none of its retries.
 
 If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook off and emails the workspace's owner. Any successful delivery resets that clock, and so does a quiet spell: failures more than 12 hours apart don't add up. Turn it back on from its page once the endpoint is fixed, and its endpoint is checked again.
 

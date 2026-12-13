@@ -99,14 +99,17 @@ func Check(token string, now time.Time) (License, error) {
 	_, e := jwtv5.ParseWithClaims(token, &c, func(*jwtv5.Token) (any, error) { return key, nil },
 		jwtv5.WithValidMethods([]string{jwtv5.SigningMethodEdDSA.Alg()}),
 		jwtv5.WithTimeFunc(func() time.Time { return now }))
-	if errors.Is(e, jwtv5.ErrTokenExpired) || errors.Is(e, jwtv5.ErrTokenNotValidYet) {
-		return License{}, fmt.Errorf("license key: %w: %w", ErrNotCurrent, e)
-	}
-	if e != nil {
+	// The signature is verified before the times are: a key that is only
+	// not current is genuine, and its claims are read.
+	current := !errors.Is(e, jwtv5.ErrTokenExpired) && !errors.Is(e, jwtv5.ErrTokenNotValidYet)
+	if e != nil && current {
 		return License{}, fmt.Errorf("license key: %w", e)
 	}
 	if !slices.Contains(c.License.AddOns, AddOn) {
 		return License{}, ErrNotThisAddOn
+	}
+	if !current {
+		return License{}, fmt.Errorf("license key: %w: %w", ErrNotCurrent, e)
 	}
 	l := c.License
 	if c.ExpiresAt != nil {

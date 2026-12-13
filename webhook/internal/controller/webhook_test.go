@@ -178,7 +178,7 @@ func TestAnUpdateDoesNotTurnBackOnAWebhookTheServerTurnedOff(t *testing.T) {
 	f.repo.db.Model(&model.Webhook{}).Where("id = ?", w.ID).Updates(map[string]any{"enabled": false, "disabled_reason": DisabledFailing})
 	f.repo.read(row) // the change read the webhook still on
 	got, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Description: ptr("renamed"), Enabled: ptr(true)})
-	if err != nil || got.Description != "renamed" {
+	if err != nil || got.Description != "renamed" || got.Enabled || got.DisabledReason != DisabledFailing {
 		t.Fatalf("update = %+v, %v", got, err)
 	}
 	if after := f.webhook(t, w.ID); after.Enabled || after.DisabledReason != DisabledFailing || after.Description != "renamed" {
@@ -191,23 +191,50 @@ func TestAnUpdateDoesNotTurnBackOnAWebhookTheServerTurnedOff(t *testing.T) {
 	}
 }
 
-// Two creates at once both pass the count; the one past the cap takes
-// itself back.
+// Two creates at once both pass the count. Once stored, the one past the
+// cap, the newer, takes itself back, and the other stays.
 func TestTwoCreatesAtOnceKeepTheCap(t *testing.T) {
 	f, ctx := setup(t), context.Background()
-	f.repo.counts = []int64{MaxPerWorkspace - 1, MaxPerWorkspace + 1}
+	hook := func(id int64) {
+		if err := f.repo.Repository.CreateWebhook(ctx, model.Webhook{ID: id, WorkspaceID: wsID, UserID: owner, URL: "https://x.io", Events: `["*"]`, Secret: "s"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id := range int64(9) {
+		hook(id + 1)
+	}
+	hook(1 << 40) // the other create, stored with a newer id
 	url, events := "https://x.io", []string{"*"}
-	_, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: &url, Events: &events})
+	req := entity.WebhookRequest{URL: &url, Events: &events}
+	f.repo.counts = []int64{MaxPerWorkspace - 1}
+	if _, err := f.c.Create(ctx, owner, wsID, req); err != nil {
+		t.Fatalf("the older of two = %v", err)
+	}
+	f.repo.db.Delete(&model.Webhook{}, 1<<40)
+	hook(10)
+	f.repo.counts = []int64{MaxPerWorkspace - 1}
+	_, err := f.c.Create(ctx, owner, wsID, req)
 	wantWebhookError(t, err, "up to 10 webhooks")
 	var n int64
 	f.repo.db.Model(&model.Webhook{}).Count(&n)
-	if n != 0 {
+	if n != MaxPerWorkspace+1 { // 10 here, and the older one above
 		t.Errorf("%d stored", n)
 	}
-	f.repo.counts = []int64{MaxPerWorkspace - 1, MaxPerWorkspace + 1}
+	f.repo.counts = []int64{MaxPerWorkspace - 1}
 	f.repo.failOn("DeleteWebhook", errDown)
-	if _, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: &url, Events: &events}); !errors.Is(err, errDown) {
+	if _, err := f.c.Create(ctx, owner, wsID, req); !errors.Is(err, errDown) {
 		t.Errorf("take back failing = %v", err)
+	}
+}
+
+// An update says what the webhook is after it, read again.
+func TestAnUpdateThatCannotBeReadBackIsAnError(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://x.io", "*")
+	f.repo.read(f.webhook(t, w.ID))
+	f.repo.failOn("GetWebhook", errDown)
+	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Description: ptr("d")}); !errors.Is(err, errDown) {
+		t.Errorf("err = %v", err)
 	}
 }
 

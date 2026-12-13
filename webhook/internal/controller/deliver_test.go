@@ -231,15 +231,24 @@ func TestADeliveryWithNoAnswerSaysSo(t *testing.T) {
 	}
 }
 
-func TestAttemptStopsQuietlyOnWhatItCannotRead(t *testing.T) {
+func TestAttemptRetriesWhatItCannotRead(t *testing.T) {
 	f, ctx := setup(t), context.Background()
 	rcv := newReceiver(t, 200)
 	w := f.create(t, rcv.URL, "*")
 	d, _ := f.c.Test(ctx, owner, wsID, w.ID)
 	f.repo.failOn("GetWebhookByID", errDown)
+	j, _ := f.pop(t, 0)
+	if !f.c.attempt(ctx, j) {
+		t.Fatal("not done with")
+	}
+	if r, ok := f.pop(t, 1); !ok || r.id != d.ID || r.attempts != 1 {
+		t.Fatalf("retry = %+v, %v", r, ok)
+	}
+	// Unread on every attempt: never sent, and never answered.
+	f.c.push(ctx, 1, job{message: j.message, attempts: 1, due: f.clock.now()})
 	f.run(t)
-	if rcv.count() != 0 || f.delivery(t, d.ID).Status != 0 {
-		t.Errorf("webhook unread: sent %d", rcv.count())
+	if rcv.count() != 0 || f.delivery(t, d.ID).Status != model.WebhookDeliveryNoAnswer {
+		t.Errorf("webhook unread: sent %d, delivery %+v", rcv.count(), f.delivery(t, d.ID))
 	}
 
 	// A webhook deleted while its delivery waited: nothing is sent.
@@ -498,29 +507,72 @@ func TestHeldOnDisk(t *testing.T) {
 	}
 }
 
-func TestAFullLaneRetriesItsJobLater(t *testing.T) {
+// A full lane sends a job later with the attempt it has left: none was
+// made.
+func TestAFullLaneSendsItsJobLater(t *testing.T) {
 	f := setup(t)
 	w := f.create(t, "https://x.io", "*")
 	j := f.firstAttempt(t, w)
 	f.c.held.hold(j)
 	f.c.lanes[w.ID] = &lane{jobs: make([]job, laneDepth), senders: laneSends}
 	f.c.toLane(context.Background(), j)
-	if r, ok := f.pop(t, 1); !ok || r.id != j.id || r.attempts != 1 || !r.due.Equal(f.clock.now().Add(tiers[1])) {
-		t.Errorf("retry = %+v, %v", r, ok)
+	if r, ok := f.pop(t, 1); !ok || r.id != j.id || r.attempts != 0 || !r.due.Equal(f.clock.now().Add(tiers[1])) {
+		t.Errorf("later = %+v, %v", r, ok)
 	}
 	if files := f.heldFiles(t); len(files) != 0 {
 		t.Errorf("still held %v", files)
 	}
-	// With no attempt left, it was never answered.
-	j.attempts = int16(len(tiers) - 1)
+	j.attempts = 3
+	f.c.held.hold(j)
 	f.c.toLane(context.Background(), j)
-	if got := f.delivery(t, j.id); got.Status != model.WebhookDeliveryNoAnswer {
+	if r, ok := f.pop(t, 3); !ok || r.attempts != 3 || !r.due.Equal(f.clock.now().Add(tiers[3])) {
+		t.Errorf("later = %+v, %v", r, ok)
+	}
+	// Not queued, it stays held for the next start.
+	f.queue.Close(context.Background())
+	f.c.held.hold(j)
+	f.c.toLane(context.Background(), j)
+	if files := f.heldFiles(t); !slices.Equal(files, []string{heldName(j)}) {
+		t.Errorf("held %v", files)
+	}
+}
+
+// A failed attempt whose retry cannot be queued, as when the queue closed
+// at a shutdown, stays held, and is not marked unanswered.
+func TestAJobWhoseRetryCannotBeQueuedStaysHeld(t *testing.T) {
+	f := setup(t)
+	rcv := newReceiver(t, 500)
+	w := f.create(t, rcv.URL, "*")
+	j := f.firstAttempt(t, w)
+	f.c.held.hold(j)
+	f.queue.Close(context.Background())
+	f.c.toLane(context.Background(), j)
+	f.c.Wait()
+	if files := f.heldFiles(t); rcv.count() != 1 || !slices.Equal(files, []string{heldName(j)}) {
+		t.Errorf("sent %d, held %v", rcv.count(), files)
+	}
+	if got := f.delivery(t, j.id); got.Status != 500 {
 		t.Errorf("delivery = %+v", got)
 	}
-	for tier := range tiers {
-		if r, ok := f.pop(t, tier); ok {
-			t.Errorf("queued on %d: %+v", tier, r)
-		}
+}
+
+// A sender waiting for a slot at a shutdown sends nothing more.
+func TestALaneWaitingForASlotStopsWithItsContext(t *testing.T) {
+	f := setup(t)
+	rcv := newReceiver(t, 200)
+	w := f.create(t, rcv.URL, "*")
+	j := f.firstAttempt(t, w)
+	f.c.held.hold(j)
+	for range maxSends {
+		f.c.sends <- struct{}{}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f.c.toLane(ctx, j)
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	f.c.Wait()
+	if files := f.heldFiles(t); rcv.count() != 0 || !slices.Equal(files, []string{heldName(j)}) {
+		t.Errorf("sent %d, held %v", rcv.count(), files)
 	}
 }
 

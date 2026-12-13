@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -261,9 +262,10 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	if err := c.repo.CreateWebhook(ctx, w); err != nil {
 		return entity.Webhook{}, err
 	}
-	// Counted again once stored: two creates at once both passed the count
-	// above, and the one that went past the cap takes itself back.
-	if n, err := c.repo.CountWebhooks(ctx, wsID); err == nil && n > MaxPerWorkspace {
+	// Checked again once stored: two creates at once both passed the count
+	// above. Ids grow, so the webhooks past the cap are the newest, and
+	// each takes only itself back.
+	if all, err := c.repo.ListWebhooks(ctx, wsID); err == nil && slices.IndexFunc(all, func(o model.Webhook) bool { return o.ID == w.ID }) >= MaxPerWorkspace {
 		if err := c.repo.DeleteWebhook(ctx, w.ID, wsID); err != nil {
 			return entity.Webhook{}, err
 		}
@@ -303,10 +305,12 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 	}
 	if w.Enabled != wasEnabled {
 		ch.Enabled = &w.Enabled
-		w.DisabledReason, w.FailingSince = "", nil
 	}
-	w.UpdatedAt = ch.UpdatedAt
 	if err := c.repo.UpdateWebhook(ctx, w.ID, w.WorkspaceID, ch); err != nil {
+		return entity.Webhook{}, err
+	}
+	// Read again: it says what the server did meanwhile, such as turn it off.
+	if w, err = c.repo.GetWebhook(ctx, w.ID, w.WorkspaceID); err != nil {
 		return entity.Webhook{}, err
 	}
 	c.cache.forget(w.WorkspaceID)

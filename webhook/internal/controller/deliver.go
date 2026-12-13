@@ -154,24 +154,26 @@ func (c *controller) enqueue(ctx context.Context, ms []message, at time.Time) er
 		return err
 	}
 	for _, m := range ms {
-		c.push(ctx, 0, job{message: m, due: at})
+		// Not queued, it is not held anywhere: it says it was never answered.
+		if !c.push(ctx, 0, job{message: m, due: at}) {
+			c.setStatus(ctx, m.id, model.WebhookDeliveryNoAnswer)
+		}
 	}
 	return nil
 }
 
-// push queues a job on a tier's queue. The queue is on disk, so a job
-// outlives a restart; one that cannot be queued is lost, and its delivery
-// says it was never answered.
-func (c *controller) push(ctx context.Context, tier int, j job) {
+// push queues a job on a tier's queue, on disk, so a job outlives a
+// restart, and reports whether it could.
+func (c *controller) push(ctx context.Context, tier int, j job) bool {
 	if err := c.queue.Push(context.WithoutCancel(ctx), uint8(tier+1), j.encode()); err != nil {
 		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to queue a delivery")
-		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
-		return
+		return false
 	}
 	select {
 	case c.wake[tier] <- struct{}{}:
 	default:
 	}
+	return true
 }
 
 func (c *controller) Start(ctx context.Context) error {
@@ -253,8 +255,11 @@ func (c *controller) toLane(ctx context.Context, j job) {
 	}
 	if len(l.jobs) >= laneDepth {
 		c.lanesMu.Unlock()
-		c.retry(ctx, j, c.now())
-		c.held.done(j)
+		// Sent later, with the attempt it has left: it was never made.
+		tier := max(int(j.attempts), 1)
+		if c.push(ctx, tier, job{message: j.message, attempts: j.attempts, due: c.now().Add(tiers[tier])}) {
+			c.held.done(j)
+		}
 		return
 	}
 	l.jobs = append(l.jobs, j)
@@ -289,39 +294,47 @@ func (c *controller) drain(ctx context.Context, webhookID int64) {
 		j := l.jobs[0]
 		l.jobs = l.jobs[1:]
 		c.lanesMu.Unlock()
-		c.sends <- struct{}{}
-		c.attempt(ctx, j)
+		select {
+		case c.sends <- struct{}{}:
+		case <-ctx.Done():
+			continue // it stays held; the top of the loop stops
+		}
+		release := ctx.Err() == nil && c.attempt(ctx, j)
 		<-c.sends
-		c.held.done(j)
+		if release {
+			c.held.done(j)
+		}
 	}
 }
 
 // retry queues a job's next attempt, if it has one left, and otherwise
-// says it was never answered.
-func (c *controller) retry(ctx context.Context, j job, at time.Time) {
+// says it was never answered. It reports false when the attempt could not
+// be queued: the job is then kept held, for the next start.
+func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 	next := j.attempts + 1
 	if int(next) >= len(tiers) {
 		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
-		return
+		return true
 	}
-	c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
+	return c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
 }
 
 // attempt makes one attempt of a delivery, and queues the next if it failed
-// and has one left.
-func (c *controller) attempt(ctx context.Context, j job) {
+// and has one left. It reports whether the job is done with: false keeps it
+// held, when its next attempt could not be queued.
+func (c *controller) attempt(ctx context.Context, j job) bool {
 	ctx = context.WithoutCancel(ctx)
 	w, err := c.repo.GetWebhookByID(ctx, j.webhookID)
 	if isNotFound(err) {
-		return // deleted, with its log
+		return true // deleted, with its log
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read a webhook")
-		return
+		return c.retry(ctx, j, c.now())
 	}
 	if !w.Enabled {
 		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped)
-		return
+		return true
 	}
 	at := c.now()
 	res := c.send(ctx, w, j.message, at, requestTimeout)
@@ -334,8 +347,9 @@ func (c *controller) attempt(ctx context.Context, j job) {
 		status = int16(res.status)
 	}
 	c.setStatus(ctx, j.id, status)
+	done := true
 	if !res.ok && !disabled && int(j.attempts)+1 < len(tiers) {
-		c.retry(ctx, j, at)
+		done = c.retry(ctx, j, at)
 	}
 	if disabled {
 		c.cache.forget(w.WorkspaceID)
@@ -343,7 +357,7 @@ func (c *controller) attempt(ctx context.Context, j job) {
 		c.wg.Add(1)
 		go func() {
 			defer c.wg.Done()
-			c.notifyDisabled(ctx, w)
+			c.notifyDisabled(ctx, w, status)
 		}()
 	}
 	outcome := ActionDeliverFailed
@@ -351,6 +365,7 @@ func (c *controller) attempt(ctx context.Context, j job) {
 		outcome = ActionDeliverSucceeded
 	}
 	c.count(ctx, outcome, w, "system")
+	return done
 }
 
 // setStatus writes a delivery's status, for its log.
