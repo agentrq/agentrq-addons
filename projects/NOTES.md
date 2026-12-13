@@ -1,0 +1,78 @@
+# Projects: notes for maintainers
+
+> Read before changing projects, issues, their links, blockers or tools.
+
+A team's projects, their milestones, links and workspaces, and the issues in
+them, which a member's task works on.
+
+- **Projects are an add-on**, using only AgentRQ's public `backend/addon`
+  package. Its tables are `addon_projects_*`. What it keeps of AgentRQ's own
+  rows is its own: an issue's tasks are `addon_projects_issue_tasks` (one row
+  a task), a team's key and issue counter `addon_projects_team_keys`, and a
+  trigger into a project an `event_triggers` row whose `target_kind` is
+  `project` and `target_id` the project's.
+- **AgentRQ's tables are read through `internal/coremodel`**, row structs
+  naming only the columns used, never migrated here. Tests build AgentRQ's
+  schema with `addontest.Migrate`, and `coremodel`'s drift test fails when a
+  column read here is renamed or dropped there. SQL on AgentRQ's tables is
+  in `projectrepo` and `coredb` only.
+- **A team or project the caller can't see is 404**, never 403 or 409.
+  Membership is read inside each write's own transaction.
+- **Every write names the version it read.** A mismatch answers 409
+  `{conflict, version}`; a tool's refusal says `(version now N)`.
+- **The team's key is `[A-Z]{3}`, set once, and apart from the team's
+  version.** Setting the key it has changes nothing. A project create may set
+  it in its own transaction, 409 for another; `teamVersion` is read and
+  ignored. It is `varchar(3)`, not `char(3)`, which a database may pad.
+- **Lock order is task rows, then the team row, then the project row, then
+  issue rows in id order, then the team's `addon_projects_team_keys` row**,
+  on every path, AgentRQ's hooks included. A task's row lock guards its
+  `addon_projects_issue_tasks` row. Anything else deadlocks against the task
+  follower or an issue move.
+- **Each cap is counted under a row lock**: projects under the team row,
+  milestones, links and workspaces under the project row, issues under the
+  project row, blockers under the key row. A reached cap is 429, naming it.
+- **The issue follows its task in `Hooks.TaskChanged`**, in the task's
+  transaction. A task on no issue costs one read by key of
+  `addon_projects_issue_tasks`: AgentRQ's task row knows no issue.
+- **A task moved leaves its issue in `Hooks.TaskMoved`** unless its new
+  workspace, or a fork's parent, is on the issue's project: a fork works for
+  its parent, so a merge keeps its tasks on their issues.
+- **Work on it is `Host.CreateTask`**, so every task rule holds; its store
+  locks the issue, maps the workspace onto the project and writes the issue
+  task row in the task's transaction. The links in its body are copied after
+  it commits. AgentRQ's refusal, a task limit say, is an `addon.Refusal`:
+  REST answers its status and message, a tool its message, never a 500.
+- **A part goes in the same transaction as what it rests on**, through the
+  hooks: task delete, workspace archive, delete and id reset, team delete, a
+  member leaving, an unshare or tasks held back, a doc unshared or deleted.
+  A trigger into a project goes with the project, the team and its owner
+  leaving; AgentRQ's own sweep never deletes it. Archiving keeps it.
+- **Hooks never publish.** What they change is told through
+  `addon.AfterCommit`, so a rolled-back change tells nothing, to the
+  `HookSlot`'s notifier read when it runs.
+- **Open pages are told on AgentRQ's live stream** as `team.project.*` and
+  `team.issue.*`, `{id, action}`, to members with a page open; nobody
+  listening reads nothing. A change naming no project (a part dropped, a key
+  set, an owner's workspace or doc changed) sends `team.project.updated`
+  with no id. A task's events, followed from `Host.Events`, tell its issue.
+- **A trigger's check runs before AgentRQ saves it**, apart from the save:
+  one whose project or owner goes meanwhile is deleted when it next fires,
+  since no later delete can find it.
+- **The links a task's messages hold are copied onto its issue after the
+  message commits**, best effort: a failure is logged, never returned. A
+  removed link keeps its row, so the next mention does nothing.
+  `linkclass` mirrors `classifyLink` in AgentRQ's
+  `frontend/src/composables/useTaskLinks.js`; both are tested against
+  `linkclass/testdata/classify.json`, so change both together.
+- **Blockers never close a loop**, checked under the team's key row after
+  both issues' rows, with a recursive CTE.
+- **Tools call the controllers REST calls**, so every rule and cap holds;
+  there are no deletes. Their payloads live in `teamtools`, shared by the
+  supervisor's (`projectmcp`) and a workspace's (`workspacetools`). A
+  workspace's agent reaches only the projects its workspace is on, read again
+  on every call.
+- **Off, the add-on is not built, but its hooks still run**: they are on
+  `AddOn`, since its tables are there either way and its rows must follow
+  AgentRQ's. What they tell goes through the `HookSlot` Build sets: off,
+  they tell nobody and name no agent in an issue's history.

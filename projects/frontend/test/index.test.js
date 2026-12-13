@@ -1,0 +1,95 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+/**
+ * The add-on as the app registers it: its name, its team pages and the
+ * section they make, the team's issue key on its settings page, its
+ * shortcuts, and where an event's trigger may create an issue.
+ */
+
+import { describe, it, expect } from 'vitest'
+import projects from '../index.js'
+import * as projectApi from '../projectApi'
+import { adminConfig } from '../adminConfig'
+import { TIMELINE } from '../utils/projectGlyphs'
+import { ISSUE_LINK_PATH } from '../utils/projects'
+import { classifyLink, taskLinks } from '../../../agentrq/frontend/src/composables/useTaskLinks'
+import { findTriggerProject, loadTriggerTeams } from '../composables/useTriggerProjects'
+import ProjectIcon from '../components/projects/ProjectIcon.vue'
+import StatusIcon from '../components/projects/StatusIcon.vue'
+import TeamIssueKey from '../components/projects/TeamIssueKey.vue'
+import TeamProjectsView from '../views/TeamProjectsView.vue'
+import TeamProjectView from '../views/TeamProjectView.vue'
+import TeamIssueView from '../views/TeamIssueView.vue'
+
+describe('the projects add-on', () => {
+  it('is the server add-on\'s name, with its REST calls and config', () => {
+    expect(projects.name).toBe('projects')
+    expect(projects.api).toBe(projectApi)
+    expect(projects.adminConfig).toBe(adminConfig)
+    expect(adminConfig.features).toEqual(['projects'])
+  })
+
+  it('has a team\'s projects, one project and one issue as team pages, loaded when opened', async () => {
+    expect(projects.teamPages.map((p) => [p.path, p.meta])).toEqual([
+      ['/projects', undefined],
+      ['/projects/:projectId', { remount: true }],
+      ['/issues/:issueRef', { remount: true }],
+    ])
+    const loaded = await Promise.all(projects.teamPages.map((p) => p.component()))
+    expect(loaded.map((m) => m.default)).toEqual([TeamProjectsView, TeamProjectView, TeamIssueView])
+  })
+
+  it('makes its pages one editable section, with Projects in the team\'s sidebar', () => {
+    const [section] = projects.teamSections
+    expect(projects.teamSections).toHaveLength(1)
+    expect(['/projects', '/projects/p1', '/issues/PLT-12'].every((path) => section.pattern.test(path))).toBe(true)
+    expect(['/projectsx', '/kanban', '/pano/projects'].some((path) => section.pattern.test(path))).toBe(false)
+    expect(section).toMatchObject({ landing: '/projects', editable: true })
+    expect(section.nav).toEqual({ label: 'Projects', to: '/projects', grid: 16, icon: TIMELINE })
+  })
+
+  it('shows the team\'s issue key on its settings page', () => {
+    expect(projects.teamSettingsParts).toEqual([TeamIssueKey])
+  })
+
+  it('gives `C` and `/` to each of its screens, in scopes of its own', () => {
+    expect(projects.shortcutGroups.map((g) => [g.scope, g.shortcuts.map((s) => `${s.id}:${s.key}`)])).toEqual([
+      ['projects', ['new-project:c', 'focus-search:/']],
+      ['issues', ['search-issues:/', 'new-issue:c']],
+      ['issue', ['work-on-issue:s']],
+    ])
+  })
+
+  it('lets an event\'s trigger create an issue in a project, listed under made.issues', () => {
+    const [target] = projects.triggerTargets
+    expect(projects.triggerTargets).toHaveLength(1)
+    expect(target).toMatchObject({
+      kind: 'project', label: 'project', makes: 'issue', key: 'issues', madeLabel: 'Issues',
+      load: loadTriggerTeams, find: findTriggerProject, Icon: ProjectIcon, StatusIcon,
+    })
+    expect(target.help).toBe("A team's project: each time, an issue in it, not started.")
+    expect(target.statusLabel('notstarted')).toBe('Not started')
+    const issue = { id: 'i1', identifier: 'PLT-3', title: 'Fix', status: 'notstarted', projectName: 'Checkout' }
+    expect(target.itemRef(issue)).toBe('PLT-3')
+    expect(target.itemPlace(issue)).toBe('Checkout')
+  })
+
+  it('lists a link to an issue\'s page with a task\'s issues, by its team and identifier', () => {
+    const origin = 'https://app.agentrq.com'
+    expect(projects.linkPaths).toEqual([ISSUE_LINK_PATH])
+    expect(classifyLink({ href: `${origin}/teams/tm1/issues/ENG-42/`, text: 'Crash on save' }, origin, projects.linkPaths))
+      .toEqual({ kind: 'issue', key: 'tm1/ENG-42', to: '/teams/tm1/issues/ENG-42/', label: 'Crash on save' })
+    expect(classifyLink({ href: '/teams/tm1/issues/ENG-42' }, origin, projects.linkPaths).label).toBe('ENG-42')
+    // Not an identifier, or not under a team: a page like any other.
+    expect(['/teams/tm1/issues/eng-42', '/teams/tm1/issues/EN-42', '/issues/ENG-42'].map((href) => classifyLink({ href }, origin, projects.linkPaths).kind))
+      .toEqual(['external', 'external', 'external'])
+    const { groups } = taskLinks({ body: `https://github.com/a/back/issues/2 and [Crash](${origin}/teams/tm1/issues/ENG-42)` }, { origin, linkPaths: projects.linkPaths })
+    expect(groups.map((g) => [g.kind, g.links.map((l) => l.label)])).toEqual([['issue', ['back#2', 'Crash']]])
+  })
+
+  it('adds its tools to the app\'s WebMCP catalog', () => {
+    expect(typeof projects.webmcp).toBe('function')
+  })
+})

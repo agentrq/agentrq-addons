@@ -1,0 +1,104 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package projectrepo
+
+import (
+	"context"
+
+	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+)
+
+// What the add-on reads of AgentRQ's teams, as AgentRQ's own repository
+// reads it.
+
+// TeamWorkspaceRow is a workspace with the name it is shared under, its
+// parent's for a fork, and its owner's name and picture.
+type TeamWorkspaceRow struct {
+	ID           int64
+	Name         string
+	ForkOfID     int64
+	UserID       int64
+	SharedName   string
+	OwnerName    string
+	OwnerPicture string
+}
+
+// TeamRow is a team the user is in, with its issue key, "" while unset.
+type TeamRow struct {
+	ID       int64
+	Name     string
+	IssueKey string
+}
+
+// ShareRow is a team a workspace is shared with, and whether its tasks are
+// held back from it.
+type ShareRow struct {
+	TeamID    int64
+	TeamName  string
+	HideTasks bool
+}
+
+// GetTeamMember is the user's membership of the team; ErrNotFound when
+// they are not in it.
+func (r *repository) GetTeamMember(ctx context.Context, teamID, userID int64) (coremodel.TeamMember, error) {
+	return coredb.TeamMember(r.conn(ctx), teamID, userID)
+}
+
+// CanReadTasksInTeam is whether the user, in the team, reads the
+// workspace's tasks: it is shared with the team, not archived, with its
+// tasks visible.
+func (r *repository) CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&coremodel.Workspace{}).
+		Joins("JOIN workspace_shares ON workspace_shares.workspace_id = CASE WHEN workspaces.fork_of_id <> 0 THEN workspaces.fork_of_id ELSE workspaces.id END").
+		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id AND team_members.user_id = ?", userID).
+		Where("workspace_shares.team_id = ? AND workspace_shares.hide_tasks = ?", teamID, false).
+		Where("workspaces.id = ? AND workspaces.archived_at IS NULL", workspaceID).
+		Count(&n).Error
+	return n > 0, err
+}
+
+// TeamWorkspaceInfo is a workspace as a team names it: ErrNotFound when it
+// is gone.
+func (r *repository) TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error) {
+	return coredb.First[TeamWorkspaceRow](r.conn(ctx).Model(&coremodel.Workspace{}).
+		Select("workspaces.id, workspaces.name, workspaces.fork_of_id, workspaces.user_id, "+
+			"COALESCE(parent.name, workspaces.name) AS shared_name, COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
+		Joins("LEFT JOIN workspaces AS parent ON parent.id = workspaces.fork_of_id").
+		Joins("LEFT JOIN users ON users.id = workspaces.user_id").
+		Where("workspaces.id = ?", workspaceID))
+}
+
+// ListTeamMemberIDs is the team's members.
+func (r *repository) ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error) {
+	ids := []int64{}
+	err := r.conn(ctx).Model(&coremodel.TeamMember{}).Where("team_id = ?", teamID).Order("user_id").Pluck("user_id", &ids).Error
+	return ids, err
+}
+
+// ListUserTeams is the teams the user is in, by name, with their issue
+// keys.
+func (r *repository) ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error) {
+	rows := []TeamRow{}
+	err := r.conn(ctx).Model(&coremodel.Team{}).
+		Select("teams.id, teams.name, COALESCE(addon_projects_team_keys.issue_key, '') AS issue_key").
+		Joins("JOIN team_members ON team_members.team_id = teams.id AND team_members.user_id = ?", userID).
+		Joins("LEFT JOIN addon_projects_team_keys ON addon_projects_team_keys.team_id = teams.id").
+		Order("teams.name ASC, teams.id ASC").Scan(&rows).Error
+	return rows, err
+}
+
+// ListWorkspaceShares is the teams the owner's workspace is shared with, by
+// name.
+func (r *repository) ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error) {
+	rows := []ShareRow{}
+	err := r.conn(ctx).Model(&coremodel.WorkspaceShare{}).
+		Select("workspace_shares.team_id, teams.name AS team_name, workspace_shares.hide_tasks").
+		Joins("JOIN teams ON teams.id = workspace_shares.team_id").
+		Where("workspace_shares.workspace_id = ? AND workspace_shares.user_id = ?", workspaceID, userID).
+		Order("teams.name ASC, teams.id ASC").Scan(&rows).Error
+	return rows, err
+}

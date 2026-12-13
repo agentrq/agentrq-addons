@@ -7,6 +7,7 @@ turns on from the admin config page.
 | Add-on | What it does |
 |---|---|
 | [Webhooks](webhook/README.md) | Sends a workspace's events to endpoints it registers, signed as Standard Webhooks signs them. |
+| [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
 
 ## AgentRQ
 
@@ -48,12 +49,22 @@ host and the add-ons it covers. To issue one:
 
 ```sh
 go run ./scripts/sign-license -key agentrq-pro-license.key \
-  -server agentrq.example.com -addons webhook -days 365 -subject "Acme"
+  -server agentrq.example.com -addons webhook,projects -days 365 -subject "Acme"
 ```
 
-An add-on is a top folder: Go files at its top register it, and
-`frontend/index.js`, if any, is its web part. Coverage stays at 100%, for
-Go and for the web tests.
+An add-on is a top folder: Go files at its top register it,
+`frontend/index.js`, if any, is its web part, and `qa/*.spec.js`, if any,
+its end-to-end checks. Coverage stays at 100%, for Go and for the web tests.
+
+### End-to-end checks
+
+They run on AgentRQ's own Playwright rig (`agentrq/qa`), against the server
+built above, with the add-ons they walk turned on (`qa/playwright.config.js`):
+
+```sh
+(cd agentrq/qa && npm ci && npx playwright install chromium)
+agentrq/qa/node_modules/.bin/playwright test -c qa/playwright.config.js
+```
 
 ## License
 

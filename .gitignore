@@ -3,3 +3,5 @@ node_modules
 coverage/
 cover.out
 agentrq-server
+qa/test-results/
+playwright-report/
