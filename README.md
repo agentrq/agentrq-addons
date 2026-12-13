@@ -1,7 +1,8 @@
-# AgentRQ Add-ons
+# AgentRQ Pro
 
-Add-ons for [AgentRQ](https://github.com/agentrq/agentrq), each a feature an
-admin turns on from the admin config page.
+[AgentRQ](https://github.com/agentrq/agentrq) with its paid add-ons built in:
+one server, and the `agentrq-pro` image. Each add-on is a feature an admin
+turns on from the admin config page.
 
 | Add-on | What it does |
 |---|---|
@@ -33,7 +34,7 @@ go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
 ```
 
 The server is built from this module, so the add-ons resolve here. The
-`Dockerfile` does the same and makes the `agentrq-addons` image, which a `v*`
+`Dockerfile` does the same and makes the `agentrq-pro` image, which a `v*`
 tag publishes. `go.mod` names the server as a `tool`, so `go.sum` keeps
 every module it needs; tidy with `go mod tidy -e`, since AgentRQ's own tests
 import mocks it generates and the submodule does not hold.
@@ -46,7 +47,7 @@ checker verifies against the public key it embeds. It names the server's
 host and the add-ons it covers. To issue one:
 
 ```sh
-go run ./scripts/sign-license -key agentrq-addons-license.key \
+go run ./scripts/sign-license -key agentrq-pro-license.key \
   -server agentrq.example.com -addons webhook -days 365 -subject "Acme"
 ```
 

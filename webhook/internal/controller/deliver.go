@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"

@@ -7,7 +7,7 @@ package controller
 import (
 	"strings"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 

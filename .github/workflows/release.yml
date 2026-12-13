@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes AgentRQ with every add-on here built in, as the image
-# agentrq-addons, on a v* tag. The tag names this repository's release; the
+# agentrq-pro, on a v* tag. The tag names this repository's release; the
 # image's labels name the agentrq commit it pins.
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-addons
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-pro
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}

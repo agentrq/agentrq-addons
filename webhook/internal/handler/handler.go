@@ -9,7 +9,7 @@ import (
 	"context"
 	"time"
 
-	webhookctrl "github.com/agentrq/agentrq-addons/webhook/internal/controller"
+	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )

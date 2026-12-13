@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	webhookctrl "github.com/agentrq/agentrq-addons/webhook/internal/controller"
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
+	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )

@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // receiver is an endpoint that records what it is sent and answers with

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 )
 
 func TestFromHTTPRequestToWebhookRequestEntity(t *testing.T) {

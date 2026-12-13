@@ -41,7 +41,7 @@ for dir in */; do
 done
 
 {
-	echo "// Written by agentrq-addons' scripts/link.sh: the add-ons built in."
+	echo "// Written by agentrq-pro's scripts/link.sh: the add-ons built in."
 	echo "package main"
 	echo
 	for name in $backends; do
@@ -55,7 +55,7 @@ case $exclude in
 *) exclude="agentrq/$exclude" ;;
 esac
 {
-	echo "// Written by agentrq-addons' scripts/link.sh: the add-ons built in."
+	echo "// Written by agentrq-pro's scripts/link.sh: the add-ons built in."
 	n=0
 	list=""
 	for name in $frontends; do

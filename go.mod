@@ -1,4 +1,4 @@
-module github.com/agentrq/agentrq-addons
+module github.com/agentrq/agentrq-pro
 
 go 1.27.4
 
