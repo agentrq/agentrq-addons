@@ -1,0 +1,3 @@
+[submodule "agentrq"]
+	path = agentrq
+	url = https://github.com/agentrq/agentrq.git
