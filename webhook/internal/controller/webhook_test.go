@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 

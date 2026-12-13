@@ -12,7 +12,7 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	zlog "github.com/rs/zerolog/log"
 )
 

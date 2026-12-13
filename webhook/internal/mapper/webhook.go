@@ -9,8 +9,8 @@ import (
 	"errors"
 	"net/http"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
-	view "github.com/agentrq/agentrq-addons/webhook/internal/view"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	view "github.com/agentrq/agentrq-pro/webhook/internal/view"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )

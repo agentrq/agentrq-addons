@@ -12,7 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // CreateWebhook stores a webhook.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // disabled stores a webhook turned off, with its log, for notifyDisabled.

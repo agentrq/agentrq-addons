@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	webhookctrl "github.com/agentrq/agentrq-addons/webhook/internal/controller"
-	"github.com/agentrq/agentrq-addons/webhook/internal/handler"
-	"github.com/agentrq/agentrq-addons/webhook/internal/license"
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
-	"github.com/agentrq/agentrq-addons/webhook/internal/repository"
+	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
+	"github.com/agentrq/agentrq-pro/webhook/internal/handler"
+	"github.com/agentrq/agentrq-pro/webhook/internal/license"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
@@ -50,7 +50,7 @@ var AddOn = addon.AddOn{
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
 	License:    "PolyForm Noncommercial License 1.0.0",
-	LicenseURL: "https://github.com/agentrq/agentrq-addons/blob/main/LICENSE.md",
+	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
 	// Whom to ask for a commercial license.
 	LicenseEmail:   "hi@agentrq.com",
 	LicenseSubject: "Commercial License for Webhooks Add-on",

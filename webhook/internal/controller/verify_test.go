@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 )
 
 // endpoint answers a check as answer says, with the challenge it was sent.

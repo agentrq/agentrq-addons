@@ -5,7 +5,7 @@
 // Command sign-license issues an add-on license key: a JWT signed with the
 // add-ons' Ed25519 private key, which each add-on's checker verifies.
 //
-//	go run ./scripts/sign-license -key agentrq-addons-license.key \
+//	go run ./scripts/sign-license -key agentrq-pro-license.key \
 //	  -server agentrq.example.com -addons webhook -days 365
 package main
 

@@ -5,8 +5,8 @@
 package handler
 
 import (
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
-	mapper "github.com/agentrq/agentrq-addons/webhook/internal/mapper"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	mapper "github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"

@@ -8,7 +8,7 @@ Webhooks are an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0]
 
 ## Turning webhooks on
 
-A server built with this repository's add-ons (its `agentrq-addons` image, or a build after `scripts/link.sh`) lists **Webhook** under **Add-ons** on the admin config page. Turn on **Enabled** and restart the server.
+A server built with this repository's add-ons (its `agentrq-pro` image, or a build after `scripts/link.sh`) lists **Webhook** under **Add-ons** on the admin config page. Turn on **Enabled** and restart the server.
 
 ### License key
 

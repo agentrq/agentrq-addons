@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	webhookctrl "github.com/agentrq/agentrq-addons/webhook/internal/controller"
-	"github.com/agentrq/agentrq-addons/webhook/internal/license"
+	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
+	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/fq"

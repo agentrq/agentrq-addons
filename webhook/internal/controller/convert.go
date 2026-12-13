@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"time"
 
-	entity "github.com/agentrq/agentrq-addons/webhook/internal/entity"
-	"github.com/agentrq/agentrq-addons/webhook/internal/model"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/mustafaturan/monoflake"
 )
 

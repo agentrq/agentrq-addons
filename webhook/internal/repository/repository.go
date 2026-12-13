@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-addons/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/entity"
 )
 
 // ErrNotFound is a webhook or delivery that is not there.
