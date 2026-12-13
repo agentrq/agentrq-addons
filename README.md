@@ -62,12 +62,20 @@ import mocks it generates and the submodule does not hold.
 A commercial license is a key: a JWT signed with the add-ons' Ed25519
 private key, which Contextual, Inc. holds, and which each add-on's own
 checker verifies against the public key it embeds. It names the server's
-host and the add-ons it covers. To issue one:
+host and the add-ons it covers. The private key file never goes in this
+repository. To issue one:
 
 ```sh
 go run ./scripts/sign-license -key agentrq-pro-license.key \
   -server agentrq.example.com -addons webhook,projects -days 365 -subject "Acme"
 ```
+
+`-server` is the host the customer's server runs on, `-addons` the add-ons
+bought, `-days 0` a key that never expires. It prints the key. The customer
+sets it as `AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY` or
+`AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`, or pastes it on the admin config
+page. An expired key only logs; without one, an add-on runs for
+noncommercial use.
 
 An add-on is a top folder: Go files at its top register it,
 `frontend/index.js`, if any, is its web part, and `qa/*.spec.js`, if any,
@@ -103,43 +111,7 @@ and the image's labels name the agentrq version too.
   branch. A daily run catches a release it missed.
 - It needs the `AGENTRQ_PRO_BOT_TOKEN` secret, here and in agentrq: a
   fine-grained token with contents and pull requests write on this
-  repository. A pull request the workflow's own token opens runs no checks.
-
-## License keys
-
-A commercial license is a key: a JWT signed with the add-ons' Ed25519
-private key, which Contextual, Inc. holds, and which each add-on's own
-checker verifies against the public key it embeds. It names the server's
-host and the add-ons it covers. To issue one:
-
-```sh
-go run ./scripts/sign-license -key agentrq-pro-license.key \
-  -server agentrq.example.com -addons webhook -days 365 -subject "Acme"
-```
-
-An add-on is a top folder: Go files at its top register it, and
-`frontend/index.js`, if any, is its web part. Coverage stays at 100%, for
-Go and for the web tests.
-
-## Releases
-
-Every change merged to `main` is released as the `agentrq-pro` image
-(`release.yml`). Its version is the agentrq release the submodule pins and
-the add-ons' revision on it: `v0.24.0-1` is the first release on agentrq
-v0.24.0, `v0.24.0-2` the next. The image is tagged `0.24.0-2`, and `0.24.0`,
-`0.24` and `latest` move to the newest.
-
-- **`main` only pins an agentrq release.** The `agentrq pin is a release`
-  check fails a pull request pinning anything else. One that needs an
-  agentrq change not yet released waits on that release, then pins it.
-- **agentrq's releases are followed** (`follow-agentrq.yml`): once agentrq
-  publishes one, a pull request moves the pin to it and is merged when its
-  checks pass, which releases `vX.Y.Z-1`. When a check fails it stays open,
-  and nothing ships on that release until the add-ons are fixed on its
-  branch. A daily run catches a release it missed.
-- It needs the `AGENTRQ_PRO_BOT_TOKEN` secret, here and in agentrq: a
-  fine-grained token with contents and pull requests write on this
-  repository. A pull request the workflow's own token opens runs no checks.
+  repository. agentrq-desktop follows agentrq's releases with it too. A pull request the workflow's own token opens runs no checks.
 
 ## License
 
