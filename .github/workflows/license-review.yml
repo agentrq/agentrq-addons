@@ -27,3 +27,8 @@ jobs:
             Python-2.0, WTFPL, Unlicense,
             LicenseRef-scancode-google-patent-license-golang,
             LicenseRef-scancode-unicode
+          # modernc.org/libc, which AgentRQ's SQLite driver pulls in: BSD-3-Clause,
+          # with MIT and BSD notices for the code it took from others, but read
+          # as NOASSERTION because of that second licence file.
+          allow-dependencies-licenses: >-
+            pkg:golang/modernc.org/libc
