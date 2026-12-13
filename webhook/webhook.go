@@ -8,6 +8,7 @@
 package webhook
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -117,6 +118,12 @@ func licensed(key, origin string) bool {
 	return true
 }
 
+// keyFor is the add-on's own license key, or else the server's: one key from
+// Contextual, Inc. may license the server and its add-ons together.
+func keyFor(own, server string) string {
+	return cmp.Or(strings.TrimSpace(own), strings.TrimSpace(server))
+}
+
 // hostOf is the host of the server's origin, which a license names.
 func hostOf(origin string) string {
 	u, err := url.Parse(origin)
@@ -159,7 +166,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := h.Config.Populate(block, &cfg); err != nil {
 		return addon.Parts{}, err
 	}
-	licensed(cfg.LicenseKey, h.Origin)
+	licensed(keyFor(cfg.LicenseKey, h.LicenseKey), h.Origin)
 	heldDir := filepath.Join(h.DataDir, "held")
 	if err := os.MkdirAll(heldDir, 0o700); err != nil {
 		return addon.Parts{}, fmt.Errorf("webhook held deliveries: %w", err)

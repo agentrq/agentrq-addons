@@ -77,6 +77,19 @@ sets it as `AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY` or
 page. An expired key only logs; without one, an add-on runs for
 noncommercial use.
 
+The same key licenses AgentRQ itself, as the server's license key
+(`AGENTRQ_LICENSE_KEY`, or the admin's License tab), and an add-on with no
+key of its own uses that one. `-type` is the server's edition, `commercial`
+or `polyform-noncommercial`; `-max-users` and `-max-running-agents-per-user`
+limit the server's accounts and the agents one account runs at once (0, or
+left out, is no limit). A key for the server alone names no add-on:
+
+```sh
+go run ./scripts/sign-license -key agentrq-pro-license.key \
+  -server agentrq.example.com -type commercial -max-users 25 \
+  -max-running-agents-per-user 4 -days 365 -subject "Acme"
+```
+
 An add-on is a top folder: Go files at its top register it,
 `frontend/index.js`, if any, is its web part, and `qa/*.spec.js`, if any,
 its end-to-end checks. Coverage stays at 100%, for Go and for the web tests.
