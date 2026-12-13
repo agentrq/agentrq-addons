@@ -338,3 +338,11 @@ func TestAgentNamesAskTheHost(t *testing.T) {
 		t.Errorf("the failure is %v", err)
 	}
 }
+
+func TestKeyForFallsBackToTheServersKey(t *testing.T) {
+	for own, want := range map[string]string{"": "server", "  ": "server", " mine ": "mine"} {
+		if got := keyFor(own, " server "); got != want {
+			t.Errorf("keyFor(%q) = %q, want %q", own, got, want)
+		}
+	}
+}

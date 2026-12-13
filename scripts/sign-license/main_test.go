@@ -78,6 +78,9 @@ func TestRunRefuses(t *testing.T) {
 		"an unknown flag":   {"-nope"},
 		"no key":            {"-server", "s", "-addons", "webhook"},
 		"negative days":     append(base(good), "-days", "-1"),
+		"negative users":    append(base(good), "-max-users", "-1"),
+		"negative agents":   append(base(good), "-max-running-agents-per-user", "-1"),
+		"an unknown type":   append(base(good), "-type", "gpl"),
 		"a missing key":     base(filepath.Join(dir, "none")),
 		"a key not PEM":     base(notPEM),
 		"a key not PKCS #8": base(badDER),
@@ -89,5 +92,23 @@ func TestRunRefuses(t *testing.T) {
 	}
 	if err := run(base(good), failingWriter{}, now); err == nil {
 		t.Error("a failed write passed")
+	}
+}
+
+func TestRunSignsLimitsAndAServerAlone(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	var out bytes.Buffer
+	if err := run([]string{"-key", writeKey(t, priv), "-server", "s", "-type", "polyform-noncommercial",
+		"-max-users", "25", "-max-running-agents-per-user", "4"}, &out, now); err != nil {
+		t.Fatal(err)
+	}
+	var c claims
+	if _, err := jwtv5.ParseWithClaims(strings.TrimSpace(out.String()), &c, func(*jwtv5.Token) (any, error) { return pub, nil },
+		jwtv5.WithTimeFunc(func() time.Time { return now })); err != nil {
+		t.Fatal(err)
+	}
+	if c.License.Type != "polyform-noncommercial" || c.License.MaxUsers != 25 || c.License.MaxRunningAgentsPerUser != 4 ||
+		c.License.AddOns == nil || len(c.License.AddOns) != 0 {
+		t.Errorf("claims = %+v", c.License)
 	}
 }
