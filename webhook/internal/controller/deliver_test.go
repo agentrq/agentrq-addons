@@ -464,14 +464,15 @@ func TestHeldOnDisk(t *testing.T) {
 	dir := f.c.held.dir
 
 	// A last run left a job, half a job, a stray file and a folder.
-	if err := os.WriteFile(filepath.Join(dir, heldName(j)), j.encode(), 0o600); err != nil {
+	enc, _ := j.encode()
+	if err := os.WriteFile(filepath.Join(dir, heldName(j)), enc, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, b := range map[string][]byte{
-		"8-0.job" + tmpSuffix: j.encode(),
+		"8-0.job" + tmpSuffix: enc,
 		"7-0.job":             []byte("short"),
-		"stray":               j.encode(),
-		"6-0.job":             j.encode(), // not this job's name
+		"stray":               enc,
+		"6-0.job":             enc, // not this job's name
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			t.Fatal(err)
@@ -509,6 +510,30 @@ func TestHeldOnDisk(t *testing.T) {
 
 // A full lane sends a job later with the attempt it has left: none was
 // made.
+// A message over maxPayload is never queued, nor held: its delivery says
+// it was never answered.
+func TestAMessageTooLargeIsNotQueued(t *testing.T) {
+	f := setup(t)
+	w := f.create(t, "https://x.io", "*")
+	j := f.firstAttempt(t, w)
+	big := job{message: message{id: j.id, webhookID: w.ID, payload: make([]byte, maxPayload+1)}}
+	if _, err := big.encode(); !errors.Is(err, errTooLarge) {
+		t.Fatalf("encode = %v", err)
+	}
+	if err := f.c.enqueue(context.Background(), []message{{id: f.c.host.NextID(), webhookID: w.ID, payload: big.payload}}, f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.pop(t, 0); ok {
+		t.Error("queued")
+	}
+	if !f.c.held.hold(big) {
+		t.Error("not held in memory")
+	}
+	if files := f.heldFiles(t); len(files) != 0 {
+		t.Errorf("held on disk %v", files)
+	}
+}
+
 func TestAFullLaneSendsItsJobLater(t *testing.T) {
 	f := setup(t)
 	w := f.create(t, "https://x.io", "*")

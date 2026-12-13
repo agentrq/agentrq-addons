@@ -56,7 +56,10 @@ func (h *held) hold(j job) bool {
 	h.mu.Unlock()
 	// Written whole, then renamed: a crash never leaves half a job.
 	path := filepath.Join(h.dir, name)
-	err := os.WriteFile(path+tmpSuffix, j.encode(), 0o600)
+	b, err := j.encode()
+	if err == nil {
+		err = os.WriteFile(path+tmpSuffix, b, 0o600)
+	}
 	if err == nil {
 		err = os.Rename(path+tmpSuffix, path)
 	}

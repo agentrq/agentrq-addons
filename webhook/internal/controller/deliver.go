@@ -66,6 +66,9 @@ const (
 	maxBodyKept     = 2 << 10
 	maxResponseRead = 64 << 10
 	maxErrorKept    = 512
+	// maxPayload is the largest message a delivery sends: an event's
+	// snapshot is far smaller, never a conversation or a document.
+	maxPayload = 1 << 20
 	// deliveryRetention is how long a delivery stays in a webhook's log:
 	// its status only, never its message.
 	deliveryRetention = 3 * 24 * time.Hour
@@ -97,7 +100,14 @@ type job struct {
 	due      time.Time
 }
 
-func (j job) encode() []byte {
+// errTooLarge is a message over maxPayload, which is never queued.
+var errTooLarge = errors.New("the message is larger than a delivery may be")
+
+// encode is a job as its queue and its held file keep it.
+func (j job) encode() ([]byte, error) {
+	if len(j.payload) > maxPayload {
+		return nil, errTooLarge
+	}
 	b := make([]byte, jobHeader+len(j.payload))
 	binary.BigEndian.PutUint64(b, uint64(j.id))
 	binary.BigEndian.PutUint64(b[8:], uint64(j.webhookID))
@@ -105,7 +115,7 @@ func (j job) encode() []byte {
 	binary.BigEndian.PutUint16(b[18:], uint16(j.attempts))
 	binary.BigEndian.PutUint64(b[20:], uint64(j.due.UnixNano()))
 	copy(b[jobHeader:], j.payload)
-	return b
+	return b, nil
 }
 
 func decodeJob(b []byte) (job, bool) {
@@ -165,7 +175,11 @@ func (c *controller) enqueue(ctx context.Context, ms []message, at time.Time) er
 // push queues a job on a tier's queue, on disk, so a job outlives a
 // restart, and reports whether it could.
 func (c *controller) push(ctx context.Context, tier int, j job) bool {
-	if err := c.queue.Push(context.WithoutCancel(ctx), uint8(tier+1), j.encode()); err != nil {
+	b, err := j.encode()
+	if err == nil {
+		err = c.queue.Push(context.WithoutCancel(ctx), uint8(tier+1), b)
+	}
+	if err != nil {
 		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to queue a delivery")
 		return false
 	}

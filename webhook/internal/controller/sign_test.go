@@ -151,7 +151,8 @@ func TestSubscriptionWants(t *testing.T) {
 
 func TestJobsRoundTrip(t *testing.T) {
 	j := job{message: message{id: 42, webhookID: 7, event: 41, payload: []byte(`{"a":1}`)}, attempts: 3, due: time.Unix(0, 1_700_000_000_123)}
-	got, ok := decodeJob(j.encode())
+	b, _ := j.encode()
+	got, ok := decodeJob(b)
 	if !ok || got.id != 42 || got.webhookID != 7 || got.event != 41 || string(got.payload) != `{"a":1}` ||
 		got.attempts != 3 || !got.due.Equal(j.due) {
 		t.Fatalf("decode = %+v, %v", got, ok)
@@ -159,7 +160,8 @@ func TestJobsRoundTrip(t *testing.T) {
 	if _, ok := decodeJob(make([]byte, jobHeader-1)); ok {
 		t.Error("a short job decoded")
 	}
-	if got, ok := decodeJob(job{message: message{id: 1}}.encode()); !ok || len(got.payload) != 0 {
+	empty, _ := job{message: message{id: 1}}.encode()
+	if got, ok := decodeJob(empty); !ok || len(got.payload) != 0 {
 		t.Errorf("an empty payload = %+v, %v", got, ok)
 	}
 }

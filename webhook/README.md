@@ -48,6 +48,7 @@ webhook-signature: v1,K3Xh…
 - `data` is the resource as the REST API returns it, with who made the change and where it came from. It never carries a secret, a task's whole conversation or a Pano doc's markdown.
 - A delivery carries what happened when the event fired, so a retry sends the same body, not the resource as it is now.
 - `webhook-id` stays the same across retries, so a receiver can drop duplicates.
+- A delivery is at most 1 MiB. An event's snapshot is far smaller; a larger one is never sent, and its delivery says *no answer*.
 
 ## Checking the signature
 
