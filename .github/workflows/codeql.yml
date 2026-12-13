@@ -1,0 +1,64 @@
+name: CodeQL
+
+# Analyses only the languages the repository holds, so a language with no
+# files yet does not fail the run with "no source code seen".
+#
+# Go is not analysed yet: Go analysis needs a build, and add-on Go code imports
+# agentrq's backend/internal packages, which compile only inside an agentrq
+# checkout. Go joins this matrix with the workflow that builds that checkout.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  languages:
+    name: Find languages
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find languages
+        id: find
+        run: |
+          set -eu
+          langs='"actions"'
+          if [ -n "$(git ls-files '*.js' '*.mjs' '*.cjs' '*.ts' '*.vue')" ]; then
+            langs="$langs,\"javascript-typescript\""
+          fi
+          echo "matrix=[$langs]" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: languages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.languages.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
