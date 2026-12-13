@@ -1,0 +1,74 @@
+name: Test
+
+# Tests the add-ons against the agentrq commit the submodule pins, and builds
+# AgentRQ with them in: the server and the web app. Coverage must stay 100%:
+# the Go step fails below it, and vitest.config.js sets the same threshold.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            agentrq/backend/go.sum
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: agentrq/frontend/package-lock.json
+
+      - name: Install the web app's packages
+        run: npm ci --no-audit --no-fund
+        working-directory: agentrq/frontend
+
+      - name: Link the add-ons into agentrq
+        run: sh scripts/link.sh
+
+      - name: Go tests
+        run: |
+          go vet ./...
+          # The add-ons' coverage is gated; scripts/ is tooling, tested too.
+          go test -race ./scripts/...
+          go test -race -coverprofile=cover.out $(go list ./... | grep -v /scripts/)
+          total=$(go tool cover -func=cover.out | awk '/^total:/ {print $3}')
+          echo "Go coverage: $total"
+          if [ "$total" != "100.0%" ]; then
+            go tool cover -func=cover.out | grep -v '100.0%$'
+            exit 1
+          fi
+
+      - name: Web tests
+        run: npm run test:coverage
+
+      - name: Build the web app
+        run: npm run build
+        working-directory: agentrq/frontend
+
+      - name: Build the server
+        run: |
+          rm -rf agentrq/backend/cmd/server/public
+          cp -r agentrq/frontend/dist agentrq/backend/cmd/server/public
+          CGO_ENABLED=0 go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
