@@ -1,0 +1,5 @@
+# Written by scripts/link.sh: a link to agentrq/frontend/node_modules.
+node_modules
+coverage/
+cover.out
+agentrq-server

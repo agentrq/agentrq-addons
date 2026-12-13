@@ -1,11 +1,10 @@
 name: CodeQL
 
-# Analyses only the languages the repository holds, so a language with no
+# Analyzes only the languages the repository holds, so a language with no
 # files yet does not fail the run with "no source code seen".
 #
-# Go is not analysed yet: Go analysis needs a build, and add-on Go code imports
-# agentrq's backend/internal packages, which compile only inside an agentrq
-# checkout. Go joins this matrix with the workflow that builds that checkout.
+# Go is analyzed apart, from a build: the add-ons compile only beside the
+# agentrq submodule, linked in as the Test workflow does.
 on:
   push:
     branches: [main]
@@ -62,3 +61,39 @@ jobs:
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}
+
+  analyze-go:
+    name: Analyze (go)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            agentrq/backend/go.sum
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: go
+          build-mode: manual
+
+      - name: Build
+        run: |
+          sh scripts/link.sh
+          go build ./...
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:go

@@ -1,0 +1,13 @@
+Hi,
+
+A webhook of your workspace "{{.Workspace}}" was turned off: every delivery to it has failed for a day.
+
+  {{.URL}}
+
+Last answer: {{if .Error}}{{.Error}}{{else}}none recorded{{end}}
+
+Its delivery log shows what the endpoint answered over the last 3 days. Fix the endpoint, then turn the webhook back on from the same page.
+
+Open its settings: {{.Link}}
+
+AgentRQ Team

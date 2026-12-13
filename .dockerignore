@@ -1,0 +1,7 @@
+.git
+**/node_modules
+coverage
+cover.out
+agentrq/frontend/dist
+agentrq/backend/cmd/server/.env*
+agentrq/backend/cmd/server/_storage

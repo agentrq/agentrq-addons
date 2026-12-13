@@ -1,7 +1,7 @@
-name: Licence review
+name: License review
 
-# A pull request may not add or change a dependency whose licence would ship
-# copyleft terms inside the add-ons: only the licences below pass, the same
+# A pull request may not add or change a dependency whose license would ship
+# copyleft terms inside the add-ons: only the licenses below pass, the same
 # list as agentrq's. Only dependencies the pull request touches are checked,
 # never ones already on main, and development-only ones are skipped, since
 # they are not shipped.
@@ -12,14 +12,14 @@ permissions:
   contents: read
 
 jobs:
-  licences:
-    name: New dependencies have allowed licences
+  licenses:
+    name: New dependencies have allowed licenses
     runs-on: ubuntu-latest
     steps:
       - name: Review dependency changes
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
-          # Licences only: vulnerabilities are Dependabot's job.
+          # Licenses only: vulnerabilities are Dependabot's job.
           vulnerability-check: false
           allow-licenses: >-
             MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
@@ -27,3 +27,8 @@ jobs:
             Python-2.0, WTFPL, Unlicense,
             LicenseRef-scancode-google-patent-license-golang,
             LicenseRef-scancode-unicode
+          # modernc.org/libc, which AgentRQ's SQLite driver pulls in: BSD-3-Clause,
+          # with MIT and BSD notices for the code it took from others, but read
+          # as NOASSERTION because of that second license file.
+          allow-dependencies-licenses: >-
+            pkg:golang/modernc.org/libc
