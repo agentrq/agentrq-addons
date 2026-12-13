@@ -1,0 +1,108 @@
+name: Follow agentrq
+
+# Moves the agentrq pin to agentrq's latest release in a pull request, waits
+# for its checks and merges it once they pass; the merge releases the image
+# (release.yml). A failing check leaves the pull request open: nothing ships
+# on that release until the add-ons are fixed for it, on its branch.
+#
+# agentrq's Release workflow sends agentrq-release once a release is
+# published; the daily run catches one it missed.
+#
+# AGENTRQ_PRO_BOT_TOKEN opens and merges the pull request: one the workflow's
+# own token opens runs no checks, and its merge starts no release. A
+# fine-grained token with contents and pull requests write on this repository.
+on:
+  repository_dispatch:
+    types: [agentrq-release]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: follow-agentrq
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  follow:
+    name: Follow agentrq's latest release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+    steps:
+      - name: Check the token
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::AGENTRQ_PRO_BOT_TOKEN is not set: nothing can follow agentrq's releases."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          token: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+
+      - name: Find agentrq's latest release
+        id: release
+        run: |
+          latest=$(gh release view --repo agentrq/agentrq --json tagName --jq .tagName)
+          if ! echo "$latest" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::agentrq's latest release is $latest, not vX.Y.Z"
+            exit 1
+          fi
+          pinned=$(sh scripts/pinned-release.sh || echo none)
+          branch="chore/agentrq-$latest"
+          if [ "$latest" = "$pinned" ]; then
+            echo "Already on agentrq $latest." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$pinned" != none ] && [ "$(printf '%s\n%s\n' "$pinned" "$latest" | sort -V | tail -n 1)" = "$pinned" ]; then
+            echo "Pinned to $pinned, newer than agentrq's latest release $latest." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "A pull request for agentrq $latest is already open: fix the add-ons there." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "follow=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request
+        if: steps.release.outputs.follow == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+        run: |
+          git -C agentrq fetch -q --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          git -C agentrq checkout -q "$TAG"
+          git switch -c "$BRANCH"
+          git add agentrq
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "chore: agentrq $TAG"
+          git push -q origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "chore: agentrq $TAG" --body \
+            "Moves the agentrq pin to its latest release, [$TAG](https://github.com/agentrq/agentrq/releases/tag/$TAG). Merged by the Follow agentrq workflow once its checks pass, which releases the next Pro patch on it. If a check fails, fix the add-ons on this branch."
+
+      - name: Merge it once its checks pass
+        if: steps.release.outputs.follow == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+        run: |
+          # Checks appear a little after the pull request.
+          for i in $(seq 1 20); do
+            [ "$(gh pr view "$BRANCH" --json statusCheckRollup --jq '.statusCheckRollup | length' 2>/dev/null || echo 0)" -gt 0 ] && break
+            sleep 15
+          done
+          if gh pr checks "$BRANCH" --watch --interval 30; then
+            gh pr merge "$BRANCH" --squash --delete-branch
+            echo "Merged agentrq $TAG." >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh pr comment "$BRANCH" --body "A check failed on agentrq $TAG, so this was not merged and nothing was released. Fix the add-ons on this branch, then merge it."
+            echo "::error::A check failed on agentrq $TAG: the pull request stays open."
+            exit 1
+          fi
