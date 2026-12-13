@@ -34,7 +34,9 @@ go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
 
 The server is built from this module, so the add-ons resolve here. The
 `Dockerfile` does the same and makes the `agentrq-addons` image, which a `v*`
-tag publishes.
+tag publishes. `go.mod` names the server as a `tool`, so `go.sum` keeps
+every module it needs; tidy with `go mod tidy -e`, since AgentRQ's own tests
+import mocks it generates and the submodule does not hold.
 
 ### License keys
 
