@@ -28,7 +28,7 @@ describe('the projects add-on', () => {
     expect(projects.name).toBe('projects')
     expect(projects.api).toBe(projectApi)
     expect(projects.adminConfig).toBe(adminConfig)
-    expect(adminConfig.features).toEqual(['projects'])
+    expect(adminConfig.features).toBeUndefined()
   })
 
   it('has a team\'s projects, one project and one issue as team pages, loaded when opened', async () => {
