@@ -12,7 +12,7 @@ Turning projects off again hides the pages, routes and agent tools, and deletes 
 
 ### License key
 
-Commercial use needs a license, which comes as a key. Paste it into **License key** in the Projects block of the admin config page, or set `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY` before the block is first created. The page refuses a key that is forged or for another add-on. At each start the server checks that the key is for its own host and still current, and logs whether it runs licensed: a key that has ended never stops the server. Without a valid key, projects still work, for noncommercial use only.
+Projects run only on a server under a licensed edition, `polyform-noncommercial` or `commercial`, chosen on the admin's License tab, with a license key that names this add-on: the server's own key, or one pasted into **License key** in the Projects block of the admin config page (or set as `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY` before the block is first created). The page refuses a key that is forged or for another add-on. At each start the add-on checks the edition, and that a key, its own first and then the server's, names it and the server's host, and is current or no more than 7 days past its end (the log warns through those days). The server's key is always of the server's edition; an add-on's own key may differ: a commercial one covers either edition, a noncommercial one only a noncommercial server. When the license does not cover it, the add-on stays off, the server starts without it, and its log says why.
 
 ### Limits
 

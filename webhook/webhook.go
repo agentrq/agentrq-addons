@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,11 +66,12 @@ type config struct {
 	LicenseKey           string `yaml:"licenseKey"`
 }
 
-// now is the clock license keys are checked by, and checkLicense the
-// check; tests replace them.
+// now is the clock license keys are checked by, checkLicense the check a
+// save makes, and cover the one the start makes; tests replace them.
 var (
 	now          = time.Now
 	checkLicense = license.Check
+	cover        = license.Cover
 )
 
 // check refuses a block an admin may not save: one whose license key is
@@ -92,29 +94,47 @@ func check(c addon.Config) error {
 	return err
 }
 
-// licensed logs whether the server runs the add-on under a commercial
-// license, which its terms need for any commercial use, and reports it.
-// Without a key that verifies for this server, the add-on still runs: the
-// PolyForm Noncommercial License lets anyone use it for noncommercial ends.
-func licensed(key, origin string) bool {
-	if strings.TrimSpace(key) == "" {
-		zlog.Info().Msg("[webhook] no license key: the add-on is for noncommercial use only (PolyForm Noncommercial License 1.0.0); for a commercial license, email hi@agentrq.com")
-		return false
+// licensed is nil when the server's license covers the add-on, and logs the
+// license; otherwise it is addon.ErrNotLicensed, with the reason, and the
+// server starts without the add-on. Its own key is tried first, then the
+// server's.
+func licensed(h addon.Host, own string) error {
+	var errs []error
+	for _, key := range keysFor(own, h.LicenseKey) {
+		l, err := cover(h.LicenseEdition, key, hostOf(h.Origin), now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !l.ExpiresAt.IsZero() && l.ExpiresAt.Before(now()) {
+			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).
+				Msg("[webhook] the license key has ended: renew it, or the add-on is off at the first start after its grace")
+			return nil
+		}
+		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type)
+		if !l.ExpiresAt.IsZero() {
+			ev = ev.Time("until", l.ExpiresAt)
+		}
+		ev.Msg("[webhook] licensed")
+		return nil
 	}
-	l, err := checkLicense(key, now())
-	if err == nil {
-		err = l.For(hostOf(origin))
+	if len(errs) == 0 {
+		errs = append(errs, license.ErrNoKey)
 	}
-	if err != nil {
-		zlog.Warn().Err(err).Msg("[webhook] the license key is refused: the add-on is for noncommercial use only")
-		return false
+	return fmt.Errorf("webhook: %w; for a license, email hi@agentrq.com: %w", errors.Join(errs...), addon.ErrNotLicensed)
+}
+
+// keysFor are the keys an add-on tries, its own and then the server's, each
+// once: one key from Contextual, Inc. may license the server and its
+// add-ons together.
+func keysFor(own, server string) []string {
+	var keys []string
+	for _, k := range []string{strings.TrimSpace(own), strings.TrimSpace(server)} {
+		if k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
 	}
-	ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type)
-	if !l.ExpiresAt.IsZero() {
-		ev = ev.Time("until", l.ExpiresAt)
-	}
-	ev.Msg("[webhook] licensed")
-	return true
+	return keys
 }
 
 // hostOf is the host of the server's origin, which a license names.
@@ -159,7 +179,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := h.Config.Populate(block, &cfg); err != nil {
 		return addon.Parts{}, err
 	}
-	licensed(cfg.LicenseKey, h.Origin)
+	if err := licensed(h, cfg.LicenseKey); err != nil {
+		return addon.Parts{}, err
+	}
 	heldDir := filepath.Join(h.DataDir, "held")
 	if err := os.MkdirAll(heldDir, 0o700); err != nil {
 		return addon.Parts{}, fmt.Errorf("webhook held deliveries: %w", err)

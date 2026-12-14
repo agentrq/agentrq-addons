@@ -106,26 +106,70 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// fakeCover covers a server only with the key "good" and the edition
+// "commercial", and records what it was asked.
+func fakeCover(t *testing.T) *[]string {
+	t.Helper()
+	real := cover
+	t.Cleanup(func() { cover = real })
+	var asked []string
+	cover = func(edition, key, server string, _ time.Time) (license.License, error) {
+		asked = append(asked, edition+" "+key+" "+server)
+		if edition != "commercial" || key != "good" {
+			return license.License{}, license.ErrEdition
+		}
+		return license.License{Type: "commercial", ServerName: server, AddOns: []string{"projects"}}, nil
+	}
+	return &asked
+}
+
 func TestLicensed(t *testing.T) {
-	fakeLicense(t, time.Time{})
-	for _, c := range []struct {
-		key, origin string
-		want        bool
-	}{
-		{"", "https://agentrq.example.com", false},
-		{"forged", "https://agentrq.example.com", false},
-		{"ended", "https://agentrq.example.com", false},
-		{"good", "https://other.example.com", false},
-		{"good", "https://agentrq.example.com:8443", true},
-		{"good", "%zz", false},
-	} {
-		if got := licensed(c.key, c.origin); got != c.want {
-			t.Errorf("licensed(%q, %q) = %v", c.key, c.origin, got)
+	asked := fakeCover(t)
+	h := addon.Host{LicenseEdition: "commercial", LicenseKey: " good ", Origin: "https://agentrq.example.com:8443"}
+	if err := licensed(h, ""); err != nil {
+		t.Errorf("the server's key: %v", err)
+	}
+	// Its own key first; when that does not cover, the server's.
+	if err := licensed(h, "forged"); err != nil {
+		t.Errorf("an own key that does not cover, and the server's that does: %v", err)
+	}
+	if want := "commercial good agentrq.example.com,commercial forged agentrq.example.com,commercial good agentrq.example.com"; strings.Join(*asked, ",") != want {
+		t.Errorf("asked %q", *asked)
+	}
+	h.LicenseKey = ""
+	err := licensed(h, "forged")
+	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrEdition) || !strings.HasPrefix(err.Error(), "projects: ") {
+		t.Errorf("no key that covers = %v", err)
+	}
+	if err := licensed(h, " "); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
+		t.Errorf("no key at all = %v", err)
+	}
+	h.LicenseKey = "good"
+	real := cover
+	for _, until := range []time.Time{now().Add(time.Hour), now().Add(-time.Hour)} { // ends later; ended, in its grace
+		cover = func(string, string, string, time.Time) (license.License, error) {
+			return license.License{Type: "commercial", ServerName: "s", ExpiresAt: until}, nil
+		}
+		if err := licensed(h, ""); err != nil {
+			t.Errorf("until %v: %v", until, err)
 		}
 	}
-	fakeLicense(t, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
-	if !licensed("good", "https://agentrq.example.com") {
-		t.Error("a license that ends was refused")
+	cover = real
+}
+
+func TestHostOf(t *testing.T) {
+	for origin, want := range map[string]string{"https://agentrq.example.com:8443": "agentrq.example.com", "%zz": ""} {
+		if got := hostOf(origin); got != want {
+			t.Errorf("hostOf(%q) = %q", origin, got)
+		}
+	}
+}
+
+func TestBuildNeedsALicense(t *testing.T) {
+	h, _ := host(t, openDB(t))
+	h.LicenseEdition = ""
+	if _, err := build(h); !errors.Is(err, addon.ErrNotLicensed) {
+		t.Fatalf("built without a license: %v", err)
 	}
 }
 
@@ -173,22 +217,26 @@ func openDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// host is the server's host over db, with the live stream recorded.
+// host is a licensed server's host over db, its license faked, with the
+// live stream recorded.
 func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
+	fakeCover(t)
 	var next atomic.Int64
 	next.Store(5000)
 	var live []addon.LiveEvent
 	return addon.Host{
-		Config:       yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
-		DB:           func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
-		NextID:       func() int64 { return next.Add(1) },
-		Origin:       "https://agentrq.example.com",
-		UserID:       func(c fiber.Ctx) string { return c.Get("X-Test-User") },
-		Caller:       func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
-		Count:        func(context.Context, addon.Count) {},
-		Live:         func(_ int64, e addon.LiveEvent) { live = append(live, e) },
-		Listening:    func(int64) bool { return true },
-		AnyListening: func() bool { return true },
+		Config:         yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
+		LicenseEdition: "commercial",
+		LicenseKey:     "good",
+		DB:             func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
+		NextID:         func() int64 { return next.Add(1) },
+		Origin:         "https://agentrq.example.com",
+		UserID:         func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Caller:         func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
+		Count:          func(context.Context, addon.Count) {},
+		Live:           func(_ int64, e addon.LiveEvent) { live = append(live, e) },
+		Listening:      func(int64) bool { return true },
+		AnyListening:   func() bool { return true },
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {
 			ch := make(chan addon.Event)
 			go func() { <-ctx.Done(); close(ch) }()
@@ -336,5 +384,18 @@ func TestAgentNamesAskTheHost(t *testing.T) {
 	}
 	if _, _, err := names.Names(context.Background(), []int64{8}, nil); !errors.Is(err, failing) {
 		t.Errorf("the failure is %v", err)
+	}
+}
+
+func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
+	for _, c := range []struct{ own, server, want string }{
+		{"", " server ", "server"},
+		{" mine ", "server", "mine,server"},
+		{"same", " same ", "same"},
+		{" ", "", ""},
+	} {
+		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
+			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
+		}
 	}
 }

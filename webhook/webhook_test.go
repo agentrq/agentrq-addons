@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,31 +101,75 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// fakeCover covers a server only with the key "good" and the edition
+// "commercial", and records what it was asked.
+func fakeCover(t *testing.T) *[]string {
+	t.Helper()
+	real := cover
+	t.Cleanup(func() { cover = real })
+	var asked []string
+	cover = func(edition, key, server string, _ time.Time) (license.License, error) {
+		asked = append(asked, edition+" "+key+" "+server)
+		if edition != "commercial" || key != "good" {
+			return license.License{}, license.ErrEdition
+		}
+		return license.License{Type: "commercial", ServerName: server, AddOns: []string{"webhook"}}, nil
+	}
+	return &asked
+}
+
 func TestLicensed(t *testing.T) {
-	fakeLicense(t, time.Time{})
-	for _, c := range []struct {
-		key, origin string
-		want        bool
-	}{
-		{"", "https://agentrq.example.com", false},
-		{"forged", "https://agentrq.example.com", false},
-		{"ended", "https://agentrq.example.com", false},
-		{"good", "https://other.example.com", false},
-		{"good", "https://agentrq.example.com:8443", true},
-		{"good", "%zz", false},
-	} {
-		if got := licensed(c.key, c.origin); got != c.want {
-			t.Errorf("licensed(%q, %q) = %v", c.key, c.origin, got)
+	asked := fakeCover(t)
+	h := addon.Host{LicenseEdition: "commercial", LicenseKey: " good ", Origin: "https://agentrq.example.com:8443"}
+	if err := licensed(h, ""); err != nil {
+		t.Errorf("the server's key: %v", err)
+	}
+	// Its own key first; when that does not cover, the server's.
+	if err := licensed(h, "forged"); err != nil {
+		t.Errorf("an own key that does not cover, and the server's that does: %v", err)
+	}
+	if want := "commercial good agentrq.example.com,commercial forged agentrq.example.com,commercial good agentrq.example.com"; strings.Join(*asked, ",") != want {
+		t.Errorf("asked %q", *asked)
+	}
+	h.LicenseKey = ""
+	err := licensed(h, "forged")
+	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrEdition) || !strings.HasPrefix(err.Error(), "webhook: ") {
+		t.Errorf("no key that covers = %v", err)
+	}
+	if err := licensed(h, " "); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
+		t.Errorf("no key at all = %v", err)
+	}
+	h.LicenseKey = "good"
+	real := cover
+	for _, until := range []time.Time{now().Add(time.Hour), now().Add(-time.Hour)} { // ends later; ended, in its grace
+		cover = func(string, string, string, time.Time) (license.License, error) {
+			return license.License{Type: "commercial", ServerName: "s", ExpiresAt: until}, nil
+		}
+		if err := licensed(h, ""); err != nil {
+			t.Errorf("until %v: %v", until, err)
 		}
 	}
-	fakeLicense(t, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
-	if !licensed("good", "https://agentrq.example.com") {
-		t.Error("a license that ends was refused")
+	cover = real
+}
+
+func TestBuildNeedsALicense(t *testing.T) {
+	fakeCover(t)
+	h := host(t, yamlConfig{yaml: "enabled: true"})
+	h.LicenseEdition = "agplv3"
+	if _, err := build(h); !errors.Is(err, addon.ErrNotLicensed) {
+		t.Fatalf("built without a license: %v", err)
+	}
+	// Nothing is made on disk for an add-on that stays off.
+	if _, err := os.Stat(filepath.Join(h.DataDir, "queue")); !os.IsNotExist(err) {
+		t.Errorf("queue folder: %v", err)
 	}
 }
 
+// host is a licensed server's, with its license faked.
 func host(t *testing.T, c addon.Config) addon.Host {
+	fakeCover(t)
 	return addon.Host{
+		LicenseEdition: "commercial", LicenseKey: "good", Origin: "https://agentrq.example.com",
 		Config:     c,
 		DataDir:    t.TempDir(),
 		UserID:     func(fiber.Ctx) string { return "" },
@@ -213,5 +258,26 @@ func TestStopKeepsToItsDeadline(t *testing.T) {
 	q = &closer{}
 	if err := stop(context.Background(), w, q); err != nil || !q.closed {
 		t.Errorf("stop = %v, closed %v", err, q.closed)
+	}
+}
+
+func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
+	for _, c := range []struct{ own, server, want string }{
+		{"", " server ", "server"},
+		{" mine ", "server", "mine,server"},
+		{"same", " same ", "same"},
+		{" ", "", ""},
+	} {
+		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
+			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for origin, want := range map[string]string{"https://agentrq.example.com:8443": "agentrq.example.com", "%zz": ""} {
+		if got := hostOf(origin); got != want {
+			t.Errorf("hostOf(%q) = %q", origin, got)
+		}
 	}
 }
