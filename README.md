@@ -138,6 +138,10 @@ the agentrq release the submodule pins (`agentrq-pro:v0.1.0-0302e84` is Pro
 v0.1.0 on agentrq v0.24.0), and `latest` moves to it. The release's notes
 and the image's labels name the agentrq version too.
 
+- **The `automerge` label merges a pull request once CI is green**
+  (`automerge.yml`), squashed, and deletes its branch. Only mustafaturan can
+  arm it; a label anybody else adds, or a push by anybody else, takes it off.
+  It merges with `AGENTRQ_PRO_BOT_TOKEN`, so the merge is released as any is.
 - **`main` only pins an agentrq release.** The `agentrq pin is a release`
   check fails a pull request pinning anything else. One that needs an
   agentrq change not yet released waits on that release, then pins it.
