@@ -109,7 +109,7 @@ describe('priorityGlyph', () => {
     expect(new Set(drawn).size).toBe(priorities.length);
   });
 
-  it.each(SIZES)('lays the plates 2px tall on whole pixels at %ipx, widest at the bottom', (size) => {
+  it.each(SIZES)('piles three plates of one width into a square at %ipx, 2px tall on whole pixels', (size) => {
     const plates = priorityGlyph('high', size);
     expect(plates).toHaveLength(3);
     for (const [tag, { x, y, height }] of plates) {
@@ -118,10 +118,24 @@ describe('priorityGlyph', () => {
       expect(Number.isInteger(y)).toBe(true);
       expect(x).toBeGreaterThanOrEqual(0);
     }
-    const widths = plates.map(([, a]) => a.width);
-    expect([...widths].sort((a, b) => b - a)).toEqual(widths);
-    expect(priorityGlyph('medium', size)).toEqual(plates.slice(0, 2));
-    expect(priorityGlyph('low', size)).toEqual(plates.slice(0, 1));
+    expect(new Set(plates.map(([, a]) => a.x)).size).toBe(1);
+    expect(new Set(plates.map(([, a]) => a.width)).size).toBe(1);
+    const [[, bottom], , [, top]] = plates;
+    expect(bottom.y + bottom.height - top.y).toBe(bottom.width);
+  });
+
+  it.each(SIZES)('lights plates from the bottom up at %ipx, the rest faint', (size) => {
+    const lit = (p) => priorityGlyph(p, size).map(([, a]) => a['data-test'] === 'priority-plate');
+    expect(lit('high')).toEqual([true, true, true]);
+    expect(lit('medium')).toEqual([true, true, false]);
+    expect(lit('low')).toEqual([true, false, false]);
+    const geometry = (p) => priorityGlyph(p, size).map(([, { x, y, width }]) => ({ x, y, width }));
+    expect(geometry('low')).toEqual(geometry('high'));
+    for (const [, a] of priorityGlyph('low', size).slice(1)) {
+      expect(a['data-test']).toBe('priority-plate-off');
+      expect(a['fill-opacity']).toBeLessThan(1);
+    }
+    expect(priorityGlyph('high', size).every(([, a]) => a['fill-opacity'] === undefined)).toBe(true);
   });
 
   it.each(SIZES)('cuts "!" out of urgent\'s triangle on its center line at %ipx', (size) => {

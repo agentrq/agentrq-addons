@@ -124,17 +124,20 @@ export function blockedGlyph(size) {
 }
 
 // ---------------------------------------------------------------------------
-// Priorities: plates piled into a pyramid, one per step, 2px on whole pixels,
-// and at urgent the pile turns into a solid warning triangle.
+// Priorities: three plates of one width piled into a square, 2px on whole
+// pixels. A step lights plates from the bottom up, and the rest stay drawn,
+// faint, as off. At urgent the pile turns into a solid warning triangle.
 
 // The triangle's base, with its 1px edge, ends on the plates' ground; the
 // "!" is a stem and a dot on whole pixels, 1px apart and 1px above the base.
 const PILE = {
-  12: { plates: [[1, 9, 10], [2.5, 5, 7], [4, 1, 4]], ground: 9.5, tri: 'M6 1.25L11.25 10.5L0.75 10.5Z', stem: [5, 4, 3], dot: 9 },
-  14: { plates: [[2, 10, 10], [3.5, 6, 7], [5, 2, 4]], ground: 10.5, tri: 'M7 1.5L13 11.5L1 11.5Z', stem: [6, 4, 4], dot: 10 },
-  16: { plates: [[2, 12, 12], [4, 7, 8], [6, 2, 4]], ground: 12.5, tri: 'M8 1.5L15 13.5L1 13.5Z', stem: [7, 5, 5], dot: 12 },
+  12: { plates: [[1, 9, 10], [1, 5, 10], [1, 1, 10]], ground: 9.5, tri: 'M6 1.25L11.25 10.5L0.75 10.5Z', stem: [5, 4, 3], dot: 9 },
+  14: { plates: [[2, 10, 10], [2, 6, 10], [2, 2, 10]], ground: 10.5, tri: 'M7 1.5L13 11.5L1 11.5Z', stem: [6, 4, 4], dot: 10 },
+  16: { plates: [[2, 12, 12], [2, 7, 12], [2, 2, 12]], ground: 12.5, tri: 'M8 1.5L15 13.5L1 13.5Z', stem: [7, 5, 5], dot: 12 },
 };
 const STEPS = { low: 1, medium: 2, high: 3 };
+// How a plate that is off shows: still there, but faint.
+const OFF = 0.3;
 
 /**
  * A priority's glyph at a size: urgent, high, medium, low, or none for
@@ -156,7 +159,10 @@ export function priorityGlyph(priority, size, id) {
   }
   const k = STEPS[priority];
   if (!k) return [['path', { d: `M2 ${ground}H${s - 2}`, stroke: 'currentColor', 'stroke-width': 1, 'stroke-linecap': 'round', 'data-test': 'priority-ground' }]];
-  return plates.slice(0, k).map(([x, y, width]) => ['rect', { x, y, width, height: 2, rx: 1, fill: 'currentColor', 'data-test': 'priority-plate' }]);
+  return plates.map(([x, y, width], i) => ['rect', {
+    x, y, width, height: 2, rx: 1, fill: 'currentColor',
+    ...(i < k ? { 'data-test': 'priority-plate' } : { 'fill-opacity': OFF, 'data-test': 'priority-plate-off' }),
+  }]);
 }
 
 // ---------------------------------------------------------------------------
