@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -58,11 +59,12 @@ var hookSlot = &projectrepo.HookSlot{}
 
 func init() { addon.Register(AddOn) }
 
-// now is the clock license keys are checked by, and checkLicense the
-// check; tests replace them.
+// now is the clock license keys are checked by, checkLicense the check a
+// save makes, and cover the one the start makes; tests replace them.
 var (
 	now          = time.Now
 	checkLicense = license.Check
+	cover        = license.Cover
 )
 
 // check refuses a block an admin may not save: a negative cap, or a license
@@ -84,29 +86,21 @@ func check(c addon.Config) error {
 	return err
 }
 
-// licensed logs whether the server runs the add-on under a commercial
-// license, which its terms need for any commercial use, and reports it.
-// Without a key that verifies for this server, the add-on still runs: the
-// PolyForm Noncommercial License lets anyone use it for noncommercial ends.
-func licensed(key, origin string) bool {
-	if strings.TrimSpace(key) == "" {
-		zlog.Info().Msg("[projects] no license key: the add-on is for noncommercial use only (PolyForm Noncommercial License 1.0.0); for a commercial license, email hi@agentrq.com")
-		return false
-	}
-	l, err := checkLicense(key, now())
-	if err == nil {
-		err = l.For(hostOf(origin))
-	}
+// licensed is nil when the server's license covers the add-on, and logs the
+// license; otherwise it is addon.ErrNotLicensed, with the reason, and the
+// server starts without the add-on. Its key is its own, or else the
+// server's.
+func licensed(h addon.Host, own string) error {
+	l, err := cover(h.LicenseEdition, keyFor(own, h.LicenseKey), hostOf(h.Origin), now())
 	if err != nil {
-		zlog.Warn().Err(err).Msg("[projects] the license key is refused: the add-on is for noncommercial use only")
-		return false
+		return fmt.Errorf("projects: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
 	}
 	ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type)
 	if !l.ExpiresAt.IsZero() {
 		ev = ev.Time("until", l.ExpiresAt)
 	}
 	ev.Msg("[projects] licensed")
-	return true
+	return nil
 }
 
 // keyFor is the add-on's own license key, or else the server's: one key from
@@ -129,7 +123,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err != nil {
 		return addon.Parts{}, err
 	}
-	licensed(keyFor(cfg.LicenseKey, h.LicenseKey), h.Origin)
+	if err := licensed(h, cfg.LicenseKey); err != nil {
+		return addon.Parts{}, err
+	}
 	repo := projectrepo.New(h.DB, h.Caller)
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,
 		AnyListening: h.AnyListening, Events: h.Events})

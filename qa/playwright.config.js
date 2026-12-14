@@ -7,7 +7,8 @@
 // against the server built from this module, with every add-on the checks
 // walk turned on. It imports no Playwright of its own: AgentRQ's qa folder has
 // the one copy its fixtures use, and a second would refuse to load.
-import { existsSync } from 'node:fs'
+import { createPrivateKey, sign } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
@@ -18,15 +19,30 @@ const root = resolve(import.meta.dirname, '..')
 const server = join(root, 'agentrq-server')
 if (!process.env.QA_BACKEND_CMD) {
   if (!existsSync(server)) {
-    throw new Error('qa: build the server first: go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server')
+    throw new Error('qa: build the server first: go build -tags agentrq_qa -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server')
   }
   process.env.QA_BACKEND_CMD = server
 }
 const { default: agentrq } = await import('../agentrq/qa/playwright.config.js')
 
-// The add-ons' settings for the run: on, and caps low enough for a check to
-// reach them.
+// qaLicense is a license key for the run's server, signed with the QA key
+// (license-qa.key), whose private half is published: only a server built with
+// -tags agentrq_qa verifies with it, and a release never is.
+function qaLicense() {
+  const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url')
+  const body = `${b64({ alg: 'EdDSA', typ: 'JWT' })}.${b64({
+    license: { type: 'polyform-noncommercial', serverName: 'localhost', addons: ['projects', 'webhook'] },
+    iat: Math.floor(Date.now() / 1000),
+  })}`
+  const key = createPrivateKey(readFileSync(join(import.meta.dirname, 'license-qa.key')))
+  return `${body}.${sign(null, Buffer.from(body), key).toString('base64url')}`
+}
+
+// The add-ons' settings for the run: a licensed edition, which they need,
+// on, and caps low enough for a check to reach them.
 const addOns = {
+  AGENTRQ_LICENSE_EDITION: 'polyform-noncommercial',
+  AGENTRQ_LICENSE_KEY: qaLicense(),
   AGENTRQ_PROJECTS_ENABLED: 'true',
   // Low, so team-projects.spec.js reaches a team's project cap.
   AGENTRQ_PROJECTS_MAX_PER_TEAM: '8',

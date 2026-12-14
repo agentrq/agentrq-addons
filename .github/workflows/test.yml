@@ -88,7 +88,9 @@ jobs:
         run: |
           rm -rf agentrq/backend/cmd/server/public
           cp -r agentrq/frontend/dist agentrq/backend/cmd/server/public
-          CGO_ENABLED=0 go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
+          # The QA tag verifies license keys with the QA key the checks
+          # sign with; a release is never built with it.
+          CGO_ENABLED=0 go build -tags agentrq_qa -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
 
       # The add-ons' end-to-end checks, on AgentRQ's own rig (qa/README.md):
       # the real web app, with the add-ons linked in, against the server just

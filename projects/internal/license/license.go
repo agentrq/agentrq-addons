@@ -56,6 +56,10 @@ const (
 	ErrNoKey         err = "no license key"
 	ErrNotThisAddOn  err = "the license does not cover the projects add-on"
 	ErrNotThisServer err = "the license is for another server"
+	// ErrEdition is a server whose admin chose no licensed edition.
+	ErrEdition err = "the projects add-on needs the server's polyform-noncommercial or commercial edition, chosen on the admin's License tab"
+	// ErrType is a key whose type does not cover the server's edition.
+	ErrType err = "the license key's type does not cover the server's edition"
 	// ErrNotCurrent is a key that is genuine but has ended, or not begun.
 	ErrNotCurrent      err = "the license is not current"
 	errMalformedPublic err = "the license public key is malformed"
@@ -89,7 +93,8 @@ func parsePublicKey(s string) (ed25519.PublicKey, error) {
 
 // Check verifies a license key at a time: signed with the add-ons' key and
 // EdDSA alone, current, and naming this add-on. For says whether it is for
-// a server.
+// a server. A genuine key that is not current is returned too, with
+// ErrNotCurrent.
 func Check(token string, now time.Time) (License, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
@@ -108,12 +113,51 @@ func Check(token string, now time.Time) (License, error) {
 	if !slices.Contains(c.License.AddOns, AddOn) {
 		return License{}, ErrNotThisAddOn
 	}
-	if !current {
-		return License{}, fmt.Errorf("license key: %w: %w", ErrNotCurrent, e)
-	}
 	l := c.License
 	if c.ExpiresAt != nil {
 		l.ExpiresAt = c.ExpiresAt.Time
+	}
+	if !current {
+		return l, fmt.Errorf("license key: %w: %w", ErrNotCurrent, e)
+	}
+	return l, nil
+}
+
+// The server's editions a key's type names: a commercial key covers either,
+// a noncommercial one only a noncommercial server.
+const (
+	NonCommercial = "polyform-noncommercial"
+	Commercial    = "commercial"
+)
+
+// Grace is how long a key runs on after it expires, as AgentRQ gives the
+// server's own key before it locks.
+const Grace = 7 * 24 * time.Hour
+
+// Cover is nil when a server may run this add-on: one whose admin chose a
+// licensed edition, with a key that names the add-on and the server, is
+// current or in its grace, and whose type covers the edition. The license is
+// returned when it covers.
+func Cover(edition, token, serverName string, now time.Time) (License, error) {
+	if edition != NonCommercial && edition != Commercial {
+		if edition == "" {
+			edition = "none"
+		}
+		return License{}, fmt.Errorf("%w; it is %s", ErrEdition, edition)
+	}
+	l, e := Check(token, now)
+	// Expired, not merely not begun, and in its grace.
+	if errors.Is(e, ErrNotCurrent) && !l.ExpiresAt.IsZero() && !now.Before(l.ExpiresAt) && now.Before(l.ExpiresAt.Add(Grace)) {
+		e = nil
+	}
+	if e == nil {
+		e = l.For(serverName)
+	}
+	if e == nil && l.Type != Commercial && (l.Type != NonCommercial || edition != NonCommercial) {
+		e = fmt.Errorf("%w: a %q key, and the server is %s", ErrType, l.Type, edition)
+	}
+	if e != nil {
+		return License{}, e
 	}
 	return l, nil
 }

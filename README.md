@@ -21,10 +21,15 @@ docker run -d --name agentrq --restart unless-stopped \
   agentrq/agentrq-pro:latest
 ```
 
-Each add-on is off until an admin turns it on, in its block on the admin
-config page, and takes effect at the next start. It runs without a license
-key for noncommercial use; a commercial key goes in the same block, or in
-`AGENTRQ_ADDONS_<ADD-ON>_LICENSE_KEY` before the first start.
+A new server opens the admin pages on a setup step, where the admin chooses
+the server's license. The add-ons run only under a licensed edition,
+`polyform-noncommercial` or `commercial`, with a license key that names them
+(see [License keys](#license-keys)): the server's own, on the admin's License
+tab or in `AGENTRQ_LICENSE_EDITION` and `AGENTRQ_LICENSE_KEY` before the
+first start, or an add-on's own key in its block. Each add-on is off until an
+admin turns it on, in its block on the admin config page, and takes effect at
+the next start. One the license does not cover stays off, the server starts
+without it, and its log says why.
 
 ## AgentRQ
 
@@ -71,18 +76,22 @@ go run ./scripts/sign-license -key agentrq-pro-license.key \
 ```
 
 `-server` is the host the customer's server runs on, `-addons` the add-ons
-bought, `-days 0` a key that never expires. It prints the key. The customer
-sets it as `AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY` or
-`AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`, or pastes it on the admin config
-page. An expired key only logs; without one, an add-on runs for
-noncommercial use.
+bought, `-days 0` a key that never expires. It prints the key.
 
 The same key licenses AgentRQ itself, as the server's license key
 (`AGENTRQ_LICENSE_KEY`, or the admin's License tab), and an add-on with no
-key of its own uses that one. `-type` is the server's edition, `commercial`
-or `polyform-noncommercial`; `-max-users` and `-max-running-agents-per-user`
-limit the server's accounts and the agents one account runs at once (0, or
-left out, is no limit). A key for the server alone names no add-on:
+key of its own uses that one; one with a key of its own
+(`AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY`, `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`,
+or its block on the admin config page) uses that. `-type` is the server's
+edition, `commercial` or `polyform-noncommercial`; `-max-users` and
+`-max-running-agents-per-user` limit the server's accounts and the agents one
+account runs at once (0, or left out, is no limit).
+
+At each start an add-on checks the server's edition, and the key: genuine,
+naming the add-on and the server's host, and current or no more than 7 days
+past its end, as AgentRQ allows its own key before it locks. A commercial key
+covers either edition; a noncommercial one, only a noncommercial server. A
+key for the server alone names no add-on, and runs none:
 
 ```sh
 go run ./scripts/sign-license -key agentrq-pro-license.key \
@@ -96,10 +105,15 @@ its end-to-end checks. Coverage stays at 100%, for Go and for the web tests.
 
 ### End-to-end checks
 
-They run on AgentRQ's own Playwright rig (`agentrq/qa`), against the server
-built above, with the add-ons they walk turned on (`qa/playwright.config.js`):
+They run on AgentRQ's own Playwright rig (`agentrq/qa`), with the add-ons they
+walk turned on (`qa/playwright.config.js`), against the server built as above
+but with `-tags agentrq_qa`. That build verifies license keys with a QA key
+instead of the real one, and the checks sign their server's key with its
+private half, published as `qa/license-qa.key`. Never ship a build with the
+tag.
 
 ```sh
+go build -tags agentrq_qa -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
 (cd agentrq/qa && npm ci && npx playwright install chromium)
 agentrq/qa/node_modules/.bin/playwright test -c qa/playwright.config.js
 ```

@@ -132,3 +132,55 @@ func TestErrorsReadAsText(t *testing.T) {
 		t.Error(ErrNoKey.Error())
 	}
 }
+
+func TestCheckReturnsAKeyThatIsNotCurrent(t *testing.T) {
+	priv := testKey(t)
+	exp := now.Add(-time.Hour)
+	l, e := Check(sign(t, priv, good(), jwtv5.RegisteredClaims{ExpiresAt: jwtv5.NewNumericDate(exp)}), now)
+	if !errors.Is(e, ErrNotCurrent) || !l.ExpiresAt.Equal(exp) || l.Type != "commercial" {
+		t.Fatalf("an expired key = %+v, %v", l, e)
+	}
+}
+
+func TestCover(t *testing.T) {
+	priv := testKey(t)
+	server := "agentrq.example.com"
+	key := func(typ string, reg jwtv5.RegisteredClaims) string {
+		l := good()
+		l.Type = typ
+		return sign(t, priv, l, reg)
+	}
+	ended := func(ago time.Duration) jwtv5.RegisteredClaims {
+		return jwtv5.RegisteredClaims{ExpiresAt: jwtv5.NewNumericDate(now.Add(-ago))}
+	}
+	for name, c := range map[string]struct {
+		edition, token string
+		is             error
+	}{
+		"commercial on commercial":       {Commercial, key(Commercial, jwtv5.RegisteredClaims{}), nil},
+		"commercial on noncommercial":    {NonCommercial, key(Commercial, jwtv5.RegisteredClaims{}), nil},
+		"noncommercial on noncommercial": {NonCommercial, key(NonCommercial, jwtv5.RegisteredClaims{}), nil},
+		"in its grace":                   {Commercial, key(Commercial, ended(Grace-time.Minute)), nil},
+		"no edition chosen":              {"", key(Commercial, jwtv5.RegisteredClaims{}), ErrEdition},
+		"agplv3":                         {"agplv3", key(Commercial, jwtv5.RegisteredClaims{}), ErrEdition},
+		"no key":                         {Commercial, "", ErrNoKey},
+		"past its grace":                 {Commercial, key(Commercial, ended(Grace)), ErrNotCurrent},
+		"not begun":                      {Commercial, key(Commercial, jwtv5.RegisteredClaims{NotBefore: jwtv5.NewNumericDate(now.Add(time.Hour)), ExpiresAt: jwtv5.NewNumericDate(now.Add(2 * time.Hour))}), ErrNotCurrent},
+		"noncommercial on commercial":    {Commercial, key(NonCommercial, jwtv5.RegisteredClaims{}), ErrType},
+		"another type":                   {NonCommercial, key("trial", jwtv5.RegisteredClaims{}), ErrType},
+	} {
+		l, e := Cover(c.edition, c.token, server, now)
+		if c.is == nil && (e != nil || l.ServerName != server) {
+			t.Errorf("%s: %+v, %v", name, l, e)
+		}
+		if c.is != nil && !errors.Is(e, c.is) {
+			t.Errorf("%s: err = %v, want %v", name, e, c.is)
+		}
+	}
+	if _, e := Cover(Commercial, key(Commercial, jwtv5.RegisteredClaims{}), "other.example.com", now); !errors.Is(e, ErrNotThisServer) {
+		t.Errorf("another server: %v", e)
+	}
+	if _, e := Cover("", "", server, now); e == nil || !strings.HasSuffix(e.Error(), "it is none") {
+		t.Errorf("no edition: %v", e)
+	}
+}
