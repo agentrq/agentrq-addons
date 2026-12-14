@@ -89,9 +89,12 @@ account runs at once (0, or left out, is no limit).
 
 At each start an add-on checks the server's edition, and the key: genuine,
 naming the add-on and the server's host, and current or no more than 7 days
-past its end, as AgentRQ allows its own key before it locks. A commercial key
-covers either edition; a noncommercial one, only a noncommercial server. A
-key for the server alone names no add-on, and runs none:
+past its end, as AgentRQ allows its own key before it locks. The add-on's own
+key comes first and the server's second. The server's key is always of the
+server's edition, since AgentRQ refuses any other. An add-on's own key may
+differ: a commercial one covers either edition, a noncommercial one only a
+noncommercial server. A key for the server alone names no add-on, and runs
+none:
 
 ```sh
 go run ./scripts/sign-license -key agentrq-pro-license.key \

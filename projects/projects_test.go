@@ -126,23 +126,33 @@ func fakeCover(t *testing.T) *[]string {
 func TestLicensed(t *testing.T) {
 	asked := fakeCover(t)
 	h := addon.Host{LicenseEdition: "commercial", LicenseKey: " good ", Origin: "https://agentrq.example.com:8443"}
-	// The add-on's own key first, else the server's.
 	if err := licensed(h, ""); err != nil {
 		t.Errorf("the server's key: %v", err)
 	}
-	err := licensed(h, "forged")
-	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrEdition) || !strings.HasPrefix(err.Error(), "projects: ") {
-		t.Errorf("a key that does not cover = %v", err)
+	// Its own key first; when that does not cover, the server's.
+	if err := licensed(h, "forged"); err != nil {
+		t.Errorf("an own key that does not cover, and the server's that does: %v", err)
 	}
-	if want := []string{"commercial good agentrq.example.com", "commercial forged agentrq.example.com"}; strings.Join(*asked, ",") != strings.Join(want, ",") {
+	if want := "commercial good agentrq.example.com,commercial forged agentrq.example.com,commercial good agentrq.example.com"; strings.Join(*asked, ",") != want {
 		t.Errorf("asked %q", *asked)
 	}
-	real := cover
-	cover = func(string, string, string, time.Time) (license.License, error) {
-		return license.License{Type: "commercial", ServerName: "s", ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}, nil
+	h.LicenseKey = ""
+	err := licensed(h, "forged")
+	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrEdition) || !strings.HasPrefix(err.Error(), "projects: ") {
+		t.Errorf("no key that covers = %v", err)
 	}
-	if err := licensed(h, ""); err != nil {
-		t.Errorf("a license that ends: %v", err)
+	if err := licensed(h, " "); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
+		t.Errorf("no key at all = %v", err)
+	}
+	h.LicenseKey = "good"
+	real := cover
+	for _, until := range []time.Time{now().Add(time.Hour), now().Add(-time.Hour)} { // ends later; ended, in its grace
+		cover = func(string, string, string, time.Time) (license.License, error) {
+			return license.License{Type: "commercial", ServerName: "s", ExpiresAt: until}, nil
+		}
+		if err := licensed(h, ""); err != nil {
+			t.Errorf("until %v: %v", until, err)
+		}
 	}
 	cover = real
 }
@@ -377,10 +387,15 @@ func TestAgentNamesAskTheHost(t *testing.T) {
 	}
 }
 
-func TestKeyForFallsBackToTheServersKey(t *testing.T) {
-	for own, want := range map[string]string{"": "server", "  ": "server", " mine ": "mine"} {
-		if got := keyFor(own, " server "); got != want {
-			t.Errorf("keyFor(%q) = %q, want %q", own, got, want)
+func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
+	for _, c := range []struct{ own, server, want string }{
+		{"", " server ", "server"},
+		{" mine ", "server", "mine,server"},
+		{"same", " same ", "same"},
+		{" ", "", ""},
+	} {
+		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
+			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
 		}
 	}
 }

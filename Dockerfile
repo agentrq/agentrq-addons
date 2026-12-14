@@ -50,6 +50,9 @@ ENV CGO_ENABLED=0
 
 # From this module, so the add-ons resolve: see scripts/link.sh.
 RUN go build -v -ldflags="-w -s" -o /agentrq github.com/agentrq/agentrq/backend/cmd/server
+# Never a QA build: -tags agentrq_qa verifies license keys with a published
+# key, so anyone could sign one.
+RUN ! go version -m /agentrq | grep -q agentrq_qa
 
 RUN echo "nobody:x:65534:65534:Nobody:/:" > /etc_passwd
 

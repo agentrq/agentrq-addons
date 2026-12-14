@@ -8,11 +8,11 @@
 package projects
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,25 +88,45 @@ func check(c addon.Config) error {
 
 // licensed is nil when the server's license covers the add-on, and logs the
 // license; otherwise it is addon.ErrNotLicensed, with the reason, and the
-// server starts without the add-on. Its key is its own, or else the
+// server starts without the add-on. Its own key is tried first, then the
 // server's.
 func licensed(h addon.Host, own string) error {
-	l, err := cover(h.LicenseEdition, keyFor(own, h.LicenseKey), hostOf(h.Origin), now())
-	if err != nil {
-		return fmt.Errorf("projects: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
+	var errs []error
+	for _, key := range keysFor(own, h.LicenseKey) {
+		l, err := cover(h.LicenseEdition, key, hostOf(h.Origin), now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !l.ExpiresAt.IsZero() && l.ExpiresAt.Before(now()) {
+			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).
+				Msg("[projects] the license key has ended: renew it, or the add-on is off at the first start after its grace")
+			return nil
+		}
+		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type)
+		if !l.ExpiresAt.IsZero() {
+			ev = ev.Time("until", l.ExpiresAt)
+		}
+		ev.Msg("[projects] licensed")
+		return nil
 	}
-	ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type)
-	if !l.ExpiresAt.IsZero() {
-		ev = ev.Time("until", l.ExpiresAt)
+	if len(errs) == 0 {
+		errs = append(errs, license.ErrNoKey)
 	}
-	ev.Msg("[projects] licensed")
-	return nil
+	return fmt.Errorf("projects: %w; for a license, email hi@agentrq.com: %w", errors.Join(errs...), addon.ErrNotLicensed)
 }
 
-// keyFor is the add-on's own license key, or else the server's: one key from
-// Contextual, Inc. may license the server and its add-ons together.
-func keyFor(own, server string) string {
-	return cmp.Or(strings.TrimSpace(own), strings.TrimSpace(server))
+// keysFor are the keys an add-on tries, its own and then the server's, each
+// once: one key from Contextual, Inc. may license the server and its
+// add-ons together.
+func keysFor(own, server string) []string {
+	var keys []string
+	for _, k := range []string{strings.TrimSpace(own), strings.TrimSpace(server)} {
+		if k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // hostOf is the host of the server's origin, which a license names.
