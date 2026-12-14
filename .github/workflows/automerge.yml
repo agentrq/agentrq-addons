@@ -1,0 +1,157 @@
+name: Auto-merge
+
+# Merges a pull request once every other check on its head commit has passed,
+# and deletes its branch, but only a pull request that mustafaturan armed
+# with the `automerge` label, as agentrq's own auto-merge does.
+# The label is the switch: nothing is merged without it, and a label added by
+# anybody else is taken off again. So is the label on an armed pull request
+# when somebody else pushes to it, so nobody can slip a commit in after it was
+# armed.
+#
+# pull_request_target, so it runs with this repository's secrets for a fork's
+# pull request too. It never checks out the pull request's code, only asks the
+# API about it, and that is what makes that safe.
+#
+# The merge uses AGENTRQ_PRO_BOT_TOKEN, as follow-agentrq.yml does: a merge
+# with the workflow's own token starts no workflow, so main would get no
+# release. With the bot's, the push to main runs Release as any merge does,
+# its path filters and the pull request's minor/major label included.
+#
+# The literals `automerge` and `mustafaturan` are repeated in each `if:`
+# because the env context cannot be read there.
+on:
+  pull_request_target:
+    types: [labeled, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  disarm:
+    name: Disarm auto-merge
+    if: >-
+      github.event.sender.login != 'mustafaturan' &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'automerge') ||
+       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'automerge')))
+    runs-on: ubuntu-latest
+    # Shares the merge's group, so a waiting merge is cancelled with it.
+    concurrency:
+      group: automerge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          gh pr edit "$PR" --remove-label automerge
+          echo "::notice::Auto-merge disarmed: only mustafaturan can arm it, and $SENDER ${{ github.event.action }} the pull request."
+
+  merge:
+    name: Merge when CI passes
+    if: >-
+      github.event.sender.login == 'mustafaturan' &&
+      !github.event.pull_request.draft &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'automerge') ||
+       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'automerge')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # One wait per pull request: a new push starts a new wait for the new head.
+    concurrency:
+      group: automerge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      checks: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - name: Check the token
+        env:
+          BOT_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+        run: |
+          if [ -z "$BOT_TOKEN" ]; then
+            echo "::error::AGENTRQ_PRO_BOT_TOKEN is not set: nothing can be merged."
+            exit 1
+          fi
+
+      - name: Wait for CI, then merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Late checks register a minute or two after a push: an early look
+          # would find nothing pending and merge before they ran.
+          sleep 90
+          deadline=$((SECONDS + 75 * 60))
+          while :; do
+            # Every check run on the head commit except this workflow's own.
+            runs=$(gh api --paginate "repos/$GH_REPO/commits/$SHA/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.name != "Merge when CI passes" and .name != "Disarm auto-merge") | "\(.status) \(.conclusion)"')
+            total=$(printf '%s\n' "$runs" | grep -c . || true)
+            pending=$(printf '%s\n' "$runs" | grep -vc '^completed ' || true)
+            [ -z "$runs" ] && pending=0
+            failed=$(printf '%s\n' "$runs" | grep '^completed ' | grep -vcE ' (success|skipped|neutral)$' || true)
+
+            # Commit statuses, from integrations that do not use check runs.
+            status=$(gh api "repos/$GH_REPO/commits/$SHA/status" --jq '"\(.total_count) \(.state)"')
+            case "$status" in
+              "0 "*) ;;
+              *" pending") pending=$((pending + 1)) ;;
+              *" success") ;;
+              *) failed=$((failed + 1)) ;;
+            esac
+
+            echo "checks: $total, pending: $pending, failed: $failed"
+            if [ "$failed" -gt 0 ]; then
+              echo "::warning::CI failed on $SHA, so the pull request was not merged. Push a fix, or remove and re-add the label after a re-run."
+              exit 0
+            fi
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning::CI still running after 75 minutes; re-add the label to wait again."
+              exit 0
+            fi
+            sleep 30
+          done
+
+          # The label may have come off while CI ran.
+          if ! gh pr view "$PR" --json labels --jq '.labels[].name' | grep -qx automerge; then
+            echo "::notice::The automerge label was removed; not merging."
+            exit 0
+          fi
+
+          # Pinned to the commit CI passed on: a push since then fails the merge.
+          GH_TOKEN="$BOT_TOKEN" gh pr merge "$PR" --squash --match-head-commit "$SHA"
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      # Only a branch of this repository, and never main. A pull request
+      # stacked on the branch is moved onto the base first: deleting the
+      # branch under it would close it.
+      - name: Delete the head branch
+        if: >-
+          steps.merge.outputs.merged == 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref != 'main'
+        env:
+          GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          for n in $(gh pr list --base "$HEAD_REF" --state open --json number --jq '.[].number'); do
+            echo "moving #$n onto $BASE"
+            gh api -X PATCH "repos/$GH_REPO/pulls/$n" -f base="$BASE" > /dev/null
+          done
+          gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$HEAD_REF"
