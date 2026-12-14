@@ -269,6 +269,76 @@ describe('IssueList', () => {
     expect(rows('backlog')).toBe(0);
   });
 
+  describe('by milestone', () => {
+    const MS = [
+      { id: 'm2', name: 'GA', sortOrder: 2, done: 0, total: 1 },
+      { id: 'm1', name: 'Beta', sortOrder: 1, done: 2, total: 2 },
+      { id: 'm3', name: 'Later', sortOrder: 3, done: 0, total: 0 },
+    ];
+    const rows = () => [
+      issue({ id: 'g1', status: 'ongoing', milestoneId: 'm2', milestone: { id: 'm2', name: 'GA' } }),
+      issue({ id: 'b2', status: 'completed', milestoneId: 'm1', sortOrder: 1 }),
+      issue({ id: 'b1', status: 'ongoing', milestoneId: 'm1', sortOrder: 9 }),
+      issue({ id: 'b3', status: 'ongoing', milestoneId: 'm1', sortOrder: 10, parentId: 'b1' }),
+      issue({ id: 'n1', status: 'backlog' }),
+      issue({ id: 'x1', status: 'backlog', milestoneId: 'gone' }),
+    ];
+    const ids = ($$, g) => $$(`[data-test=issue-group-${g}] [data-test=issue-row]`).map((r) => r.closest('[data-focus-key]').getAttribute('data-focus-key'));
+
+    it("groups in the milestones' order with No milestone last, each with its progress, rows by status inside", () => {
+      const { $, $$ } = mount(IssueList, { issues: rows(), by: 'milestone', milestones: MS });
+      // Later has no issue shown: no group.
+      expect($$('section').map((s) => s.getAttribute('data-test'))).toEqual(['issue-group-m1', 'issue-group-m2', 'issue-group-none']);
+      expect($$('[data-test=issue-group-name]').map((s) => s.textContent)).toEqual(['Beta', 'GA', 'No milestone']);
+      expect($('[data-test=issue-group-m1] [data-test=issue-group-count]').textContent).toBe('3');
+      // Ongoing before Completed, a sub-issue under its parent; an issue on a milestone gone since goes with No milestone.
+      expect(ids($$, 'm1')).toEqual(['b1', 'b3', 'b2']);
+      expect(ids($$, 'none')).toEqual(['n1', 'x1']);
+      // Under its milestone's heading a row does not name it again.
+      expect($$('[data-test=issue-milestone]')).toEqual([]);
+      const count = (g) => $(`[data-test=issue-group-${g}] [data-test=progress-count]`)?.textContent.replace(/\s/g, '');
+      expect([count('m1'), count('m2'), count('none')]).toEqual(['2/2', '0/1', undefined]);
+      // No milestone keeps the progress slot, empty, so the headers line up.
+      expect($('[data-test=issue-group-none] [data-test=issue-group-progress]')).not.toBeNull();
+      // Beta reached: a filled pennant; GA not; No milestone an empty icon slot.
+      expect($('[data-test=issue-group-m1] [data-mark=milestone]').getAttribute('class')).toContain('dark:text-[#aec477]');
+      expect($('[data-test=issue-group-m2] [data-mark=milestone]').getAttribute('class')).toContain('text-gray-400');
+      expect($('[data-test=issue-group-none] [data-test=issue-group-toggle] [data-mark]')).toBeNull();
+      expect($('[data-test=issue-group-m1] [data-test=issue-group-toggle]').getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('folds a milestone, shows what the filters leave, and follows its counts and order', async () => {
+      const { $, $$, state } = mount(IssueList, { issues: rows(), by: 'milestone', milestones: MS });
+      $('[data-test=issue-group-m1] [data-test=issue-group-toggle]').click();
+      await tick();
+      expect(ids($$, 'm1')).toEqual([]);
+      expect($('[data-test=issue-group-m1] [data-test=issue-group-toggle]').getAttribute('aria-expanded')).toBe('false');
+
+      state.issues = rows().filter((i) => i.milestoneId === 'm2');
+      await tick();
+      expect($$('section').map((s) => s.getAttribute('data-test'))).toEqual(['issue-group-m2']);
+
+      state.issues = [];
+      await tick();
+      expect($('[data-test=issue-list-empty]')).not.toBeNull();
+
+      state.issues = rows();
+      state.milestones = [{ ...MS[0], sortOrder: 0, done: 1, total: 1 }, MS[1], MS[2]];
+      await tick();
+      expect($$('[data-test=issue-group-name]').map((s) => s.textContent)).toEqual(['GA', 'Beta', 'No milestone']);
+      expect($('[data-test=issue-group-m2] [data-test=progress-count]').textContent.replace(/\s/g, '')).toBe('1/1');
+    });
+
+    it('counts a milestone the server sent without counts as 0 / 0, keeps their order with no sort order, and takes no milestones as all No milestone', () => {
+      const { $, $$ } = mount(IssueList, { issues: rows(), by: 'milestone', milestones: [{ id: 'm2', name: 'GA' }, { id: 'm1', name: 'Beta' }] });
+      expect($('[data-test=issue-group-m1] [data-test=progress-count]').textContent.replace(/\s/g, '')).toBe('0/0');
+      const bare = mount(IssueList, { issues: [issue({ id: 'q1', milestoneId: 'm1' })], by: 'milestone' });
+      expect(bare.$$('section').map((s) => s.getAttribute('data-test'))).toEqual(['issue-group-none']);
+      // No sort order: the order they came in.
+      expect($$('[data-test=issue-group-name]').map((x) => x.textContent)).toEqual(['GA', 'Beta', 'No milestone']);
+    });
+  });
+
   it('puts a sub-issue under its parent, one step in', () => {
     const { $$ } = mount(IssueList, { issues: sample() });
     const ongoing = $$('[data-test=issue-group-ongoing] [data-test=issue-row]');
@@ -801,13 +871,19 @@ describe('IssuesToolbar', () => {
     await tick();
   }
 
-  it('switches between List and Board', async () => {
+  it('switches between List, Board and Milestones', async () => {
     const { $, model } = mountToolbar();
     const board = $('[data-test=view-board] input');
     board.checked = true;
     board.dispatchEvent(new Event('change'));
     await tick();
     expect(model.view.value).toBe('board');
+    const byMilestone = $('[data-test=view-milestones] input');
+    byMilestone.checked = true;
+    byMilestone.dispatchEvent(new Event('change'));
+    await tick();
+    expect(model.view.value).toBe('milestones');
+    expect($('[data-test=view-milestones]').textContent.trim()).toBe('Milestones');
   });
 
   it('offers Anyone, Mine, Worked on by me, Unassigned and every other member', async () => {

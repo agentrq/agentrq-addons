@@ -4,7 +4,7 @@
   SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
-<!-- A project's issues, as a list or a board, under the toolbar that narrows
+<!-- A project's issues, as a list, a board or a list by milestone, under the toolbar that narrows
      them. The server does the narrowing (Mine, Worked on by me, a member,
      priority, milestone, the search), so a teammate's change read again
      shows what the filters ask for (one that clears a blocker leaves
@@ -39,7 +39,7 @@
       <PageActionButton class="mt-5" data-test="issues-empty-new" @click="creating = true">New issue</PageActionButton>
     </div>
     <IssueBoard v-else-if="view === 'board'" :issues="issues" :link-of="linkOf" class="-mx-0.5" @move="move" />
-    <IssueList v-else :issues="issues" :link-of="linkOf" class="-mx-2" empty-text="No issues match." />
+    <IssueList v-else :issues="issues" :link-of="linkOf" :by="view === 'milestones' ? 'milestone' : 'status'" :milestones="milestones" class="-mx-2" empty-text="No issues match." />
 
     <NewIssueModal :show="creating" :team-id="teamId" :project-id="projectId" :members="members" @close="creating = false" @created="onCreated" />
   </div>
@@ -65,7 +65,7 @@ const props = defineProps({
   // The team's members, [{ userId, name, picture? }].
   members: { type: Array, default: () => [] },
   me: { type: String, default: '' },
-  // The project's milestones, [{ id, name }].
+  // The project's milestones, [{ id, name, sortOrder, done, total }].
   milestones: { type: Array, default: () => [] },
 });
 const { link } = useTeamMode();
@@ -79,7 +79,7 @@ const stored = (() => {
     return null;
   }
 })();
-const view = ref(stored === 'board' ? 'board' : 'list');
+const view = ref(['board', 'milestones'].includes(stored) ? stored : 'list');
 const who = ref('');
 const priority = ref('');
 const milestone = ref('');

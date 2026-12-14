@@ -104,6 +104,7 @@ type Repository interface {
 	DeleteProject(ctx context.Context, ch projectrepo.ProjectChange) error
 	CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error)
 	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
+	MilestoneIssueCounts(ctx context.Context, projectID int64) ([]projectrepo.MilestoneIssueCount, error)
 	UpdateProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange) error
 	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (projectrepo.ProjectLinkRow, bool, error)
@@ -397,6 +398,41 @@ func (c *controller) withIssues(ctx context.Context, ps []projectentity.Project)
 	return nil
 }
 
+// withMilestoneIssues fills in each of the project's milestones' progress,
+// counted as withIssues counts a project's: done is completed, total all
+// but rejected.
+func (c *controller) withMilestoneIssues(ctx context.Context, projectID int64, ms []projectentity.ProjectMilestone) error {
+	counts, err := c.repo.MilestoneIssueCounts(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	at := make(map[int64]int, len(ms))
+	for i := range ms {
+		at[ms[i].ID] = i
+		ms[i].Done, ms[i].Total = 0, 0
+	}
+	for _, n := range counts {
+		i, ok := at[n.MilestoneID]
+		if !ok || n.Status == projectmodel.IssueStatusRejected {
+			continue
+		}
+		if n.Status == projectmodel.IssueStatusCompleted {
+			ms[i].Done += n.N
+		}
+		ms[i].Total += n.N
+	}
+	return nil
+}
+
+// milestoneAnswer is a milestone just written, with its progress.
+func (c *controller) milestoneAnswer(ctx context.Context, m projectmodel.ProjectMilestone) (projectentity.ProjectMilestone, error) {
+	one := []projectentity.ProjectMilestone{projectmapper.FromProjectMilestoneModelToEntity(m)}
+	if err := c.withMilestoneIssues(ctx, m.ProjectID, one); err != nil {
+		return projectentity.ProjectMilestone{}, err
+	}
+	return one[0], nil
+}
+
 func (c *controller) projectCaps() projectentity.ProjectCaps {
 	return projectentity.ProjectCaps{
 		MaxMilestones: int64(c.caps.MaxMilestonesPerProject), MaxLinks: int64(c.caps.MaxLinksPerProject),
@@ -465,6 +501,9 @@ func (c *controller) detail(ctx context.Context, r projectrepo.ProjectRow) (proj
 	}
 	for _, m := range ms {
 		out.Milestones = append(out.Milestones, projectmapper.FromProjectMilestoneModelToEntity(m))
+	}
+	if err := c.withMilestoneIssues(ctx, r.ID, out.Milestones); err != nil {
+		return projectentity.ProjectDetail{}, err
 	}
 	links, err := c.repo.ListProjectLinks(ctx, r.ID, c.now())
 	if err != nil {
@@ -694,6 +733,7 @@ func (c *controller) CreateMilestone(ctx context.Context, ref projectentity.Proj
 		return projectentity.ProjectMilestone{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionProjectMilestoneCreate, ref.UserID, ref.TeamID, ref.ProjectID, 0)
+	// A new milestone has no issues yet: its progress is 0 / 0.
 	return projectmapper.FromProjectMilestoneModelToEntity(m), nil
 }
 
@@ -713,7 +753,7 @@ func (c *controller) UpdateMilestone(ctx context.Context, ref projectentity.Proj
 		return projectentity.ProjectMilestone{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionProjectMilestoneUpdate, ref.UserID, ref.TeamID, ref.ProjectID, 0)
-	return projectmapper.FromProjectMilestoneModelToEntity(m), nil
+	return c.milestoneAnswer(ctx, m)
 }
 
 func (c *controller) DeleteMilestone(ctx context.Context, ref projectentity.ProjectRef) error {

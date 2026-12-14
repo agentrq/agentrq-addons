@@ -4,7 +4,7 @@
   SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
-<!-- The bar over a list or a board of issues: List | Board, whose issues,
+<!-- The bar over a list or a board of issues: List | Board | Milestones, whose issues,
      which priority (and, under its separator, blocked or not) and
      milestone, a search, and New issue. Every control is
      32px, as every title-row control is; in a container under 48rem the
@@ -58,7 +58,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['new-issue']);
 
-// 'list' or 'board'.
+// 'list', 'board' or 'milestones' (the list, by milestone).
 const view = defineModel('view', { type: String, default: 'list' });
 // '' anyone, PEOPLE.mine, PEOPLE.worked, PEOPLE.unassigned or a userId.
 const who = defineModel('who', { type: String, default: '' });
@@ -73,6 +73,7 @@ const query = defineModel('query', { type: String, default: '' });
 const VIEWS = [
   { value: 'list', label: 'List', test: 'view-list', icon: 'M4 6h16M4 12h16M4 18h16' },
   { value: 'board', label: 'Board', test: 'view-board', icon: 'M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11h-4z' },
+  { value: 'milestones', label: 'Milestones', test: 'view-milestones', icon: 'M4 5h7M8 9h12M4 14h7M8 18h12' },
 ];
 // What each picker folds to: a person, a pile of plates, a pennant.
 const ICONS = {

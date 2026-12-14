@@ -51,7 +51,7 @@ Before its first project, a team picks an **issue key**: three capital letters, 
 
 The list of projects leaves out archived ones unless you ask for them. When two people change the same project at once, the second change is refused with the project's current version: reload it and try again.
 
-**Milestones** are steps on the way, such as "Beta" or "GA", each with a name, a description and a target date, in the order you give them.
+**Milestones** are steps on the way, such as "Beta" or "GA", each with a name, a description and a target date, in the order you give them. Each shows its progress: its completed issues out of all its issues but the rejected ones, as the project counts its own. The Issues tab's Milestones layout lists the issues under their milestones, in that order, with No milestone last.
 
 **Links** point to Pano docs and to anything with a URL. Pull requests, issues and runs on code hosts, and tasks and issues on this server, are recognized and named for you (`agentrq#12`); any other URL keeps the title you give it, or its address. A Pano doc of your own is shared with the team as you link it, so every member can read it; removing the link leaves it shared. A teammate's doc can be linked once it is shared with the team. A link to a doc goes when the doc is deleted, expires or is unshared from the team.
 

@@ -31,7 +31,7 @@
         <span class="tabular-nums [text-box:trim-both_cap_alphabetic]">{{ subs.completed }}/{{ subs.total }}</span>
       </span>
       <!-- Wide enough only: on a phone the title needs the room. -->
-      <span v-if="issue.milestone?.name" :class="CHIP" class="hidden @min-[48rem]:inline-flex" data-test="issue-milestone" :title="`Milestone: ${issue.milestone.name}`">
+      <span v-if="issue.milestone?.name && !inMilestone" :class="CHIP" class="hidden @min-[48rem]:inline-flex" data-test="issue-milestone" :title="`Milestone: ${issue.milestone.name}`">
         <ProjectMark name="milestone" :size="12" class="w-3 h-3" />
         <span class="truncate max-w-28 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ issue.milestone.name }}</span>
       </span>
@@ -66,6 +66,8 @@ const props = defineProps({
   here: Boolean,
   // How long since it changed, at the end; a sub-issue list leaves it out.
   aged: { type: Boolean, default: true },
+  // Under its milestone's heading, the row leaves its milestone out.
+  inMilestone: Boolean,
 });
 const emit = defineEmits(['open']);
 
