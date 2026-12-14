@@ -48,3 +48,15 @@ func TestIssueEnumNames(t *testing.T) {
 		}
 	}
 }
+
+// A task's role reads by its name, empty as build; any other is refused.
+func TestParseIssueTaskRole(t *testing.T) {
+	for in, want := range map[string]IssueTaskRole{"": IssueTaskRoleBuild, "build": IssueTaskRoleBuild, "review": IssueTaskRoleReview, "fix": IssueTaskRoleFix} {
+		if got, ok := ParseIssueTaskRole(in); !ok || got != want {
+			t.Errorf("%q read as %q, %v", in, got, ok)
+		}
+	}
+	if got, ok := ParseIssueTaskRole("Review"); ok {
+		t.Errorf("Review read as %q", got)
+	}
+}

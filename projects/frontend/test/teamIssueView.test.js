@@ -188,7 +188,7 @@ const SUBS = [
   { id: 's2', identifier: 'PLT-14', title: 'Part two', status: 'ongoing', priority: 'none', blockedByOpen: 1, openBlockers: ['PLT-3'] },
   { id: 's3', identifier: 'PLT-15', title: 'Dropped', status: 'rejected', priority: 'none' },
 ];
-const OPEN_TASK = { taskId: 'k1', title: 'Sync it', status: 'ongoing', owner: bob, workspace: { workspaceId: 'w2', name: 'api' }, agent: 'claude-code', createdAt: '2026-11-03T10:00:00Z' };
+const OPEN_TASK = { taskId: 'k1', title: 'Sync it', status: 'ongoing', role: 'review', owner: bob, workspace: { workspaceId: 'w2', name: 'api' }, agent: 'claude-code', createdAt: '2026-11-03T10:00:00Z' };
 const DONE_TASK = { taskId: 'k2', title: 'Try it', status: 'completed', owner: alice, workspace: { workspaceId: 'w1', name: 'web' }, createdAt: '2026-11-02T10:00:00Z' };
 const detail = (over = {}) => ({
   issue: { ...ISSUE }, parent: null, subIssues: SUBS, tasks: [DONE_TASK, OPEN_TASK],
@@ -372,6 +372,8 @@ describe('TeamIssueView', () => {
     // Worked on by: the open task first.
     expect(text($('[data-test="issue-working"] h2'))).toBe('Worked on by 2');
     expect($$('[data-test="issue-task-workspace"]').map(text)).toEqual(['api', 'web']);
+    // Each with its step; one stored before steps is a build.
+    expect($$('[data-test="issue-task-role"]').map(text)).toEqual(['Review', 'Build']);
     expect($$('[data-test="issue-task"]')[0].querySelector('a').getAttribute('href')).toBe('/teams/t1/workspaces/w2/tasks/k1');
     expect(text($$('[data-test="issue-task"]')[0])).toContain('Claude Code');
     expect($('[data-test="work-open"]').disabled).toBe(true);

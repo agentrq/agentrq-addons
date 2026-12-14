@@ -59,9 +59,11 @@ The list of projects leaves out archived ones unless you ask for them. When two 
 
 ## Issues
 
-An issue is one piece of a project's work. It is numbered across the team, `ENG-42`, and keeps that identifier when it moves to another project. It has a title, a Markdown description, a status, a priority, an assignee, a due date, and may sit in one of the project's milestones. An issue may have sub-issues, one level deep.
+An issue is one piece of a project's work. It is numbered across the team, `ENG-42`, and keeps that identifier when it moves to another project. It has a title, a Markdown description, a status, a priority, an assignee, a due date, and may sit in one of the project's milestones. An issue may have sub-issues, one level deep. Wherever an issue is named, by a person or an agent, its identifier works as well as its id: `parentId: "ENG-15"`, say.
 
-**Work on it** creates a task in one of your workspaces from the issue: its title, and a body with the identifier, a link back and the description, with the agent, model and effort you pick. A workspace not yet on the project is put on it. If the issue has no assignee, you become it.
+**Work on it** creates a task in one of your workspaces from the issue: its title, and a body with the identifier, a link back and the description, with the agent, model and effort you pick. A workspace not yet on the project is put on it. If the issue has no assignee, you become it. Your forks of a workspace shared with the team are offered under it: a fork works on its parent's share, so a fork whose parent isn't shared is refused, naming the parent to share.
+
+**An issue is one deliverable, and its tasks are the steps on it.** Each task takes a role: **build** does the work the issue describes (the default), **review** reviews the work done on it, and **fix** fixes what a review found. A review is another task on the same issue, not a sub-issue. The task's body starts with a line naming its role, then any instructions you add (Markdown, up to 16 KiB), then the issue's identifier, link and description. The issue lists its tasks with their roles, the latest first.
 
 While its task runs, **the issue follows it**: started, blocked, completed or rejected, the issue's status changes with the task's, and the issue shows who and which agent worked on it. An issue has one open task at a time, and its status can't be set by hand while that task is open. Take the task off the issue and the issue keeps its status.
 

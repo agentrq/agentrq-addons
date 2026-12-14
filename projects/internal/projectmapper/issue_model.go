@@ -11,6 +11,23 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 )
 
+// FromIssueTaskRoleEntityToModel is a task's role as stored; build for any
+// other.
+func FromIssueTaskRoleEntityToModel(r projectentity.IssueTaskRole) projectmodel.IssueTaskRole {
+	switch r {
+	case projectentity.IssueTaskRoleReview:
+		return projectmodel.IssueTaskRoleReview
+	case projectentity.IssueTaskRoleFix:
+		return projectmodel.IssueTaskRoleFix
+	}
+	return projectmodel.IssueTaskRoleBuild
+}
+
+// FromIssueTaskRoleModelToEntity is a stored role by its name.
+func FromIssueTaskRoleModelToEntity(r projectmodel.IssueTaskRole) projectentity.IssueTaskRole {
+	return projectentity.IssueTaskRole(r.String())
+}
+
 // FromIssueStatusEntityToModel is a status as stored; unknown for any other.
 func FromIssueStatusEntityToModel(s projectentity.IssueStatus) projectmodel.IssueStatus {
 	switch s {

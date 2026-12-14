@@ -62,6 +62,7 @@ type IssueTask struct {
 	TaskID    string         `json:"taskId"`
 	Title     string         `json:"title"`
 	Status    string         `json:"status"`
+	Role      string         `json:"role"`
 	Owner     TeamOwner      `json:"owner"`
 	Workspace IssueWorkspace `json:"workspace"`
 	Agent     string         `json:"agent,omitempty"`
@@ -213,6 +214,11 @@ type WorkOnIssueRequest struct {
 	// and its identifier, link and description.
 	Title string  `json:"title"`
 	Body  *string `json:"body"`
+	// Role is the step the task takes: build (the default), review or
+	// fix. Instructions, markdown of at most 16 KiB, follow its line at
+	// the top of the body.
+	Role         string `json:"role"`
+	Instructions string `json:"instructions"`
 }
 
 // WorkOnIssueResponse is the issue with the task started on it, the task as

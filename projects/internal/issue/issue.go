@@ -417,6 +417,27 @@ func parseIdentifier(s string) (string, int64, bool) {
 	return strings.ToUpper(m[1]), n, true
 }
 
+// numbered is the id of the team's issue ref names by its identifier:
+// refused, naming it, when the team has none, or the key is another team's.
+func (c *controller) numbered(ctx context.Context, userID, teamID int64, ref projectentity.IssueRef) (int64, error) {
+	r, err := c.repo.GetIssueByNumber(ctx, userID, teamID, ref.Number)
+	if errors.Is(err, coredb.ErrNotFound) || err == nil && !strings.EqualFold(r.TeamKey, ref.Key) {
+		return 0, invalid("this team has no issue " + projectmapper.IssueIdentifier(ref.Key, ref.Number))
+	}
+	return r.ID, err
+}
+
+// parentOf puts the id of the parent f names by its identifier in its
+// ParentID.
+func (c *controller) parentOf(ctx context.Context, userID, teamID int64, f *projectentity.IssueFields) error {
+	if f.Parent == nil {
+		return nil
+	}
+	id, err := c.numbered(ctx, userID, teamID, *f.Parent)
+	f.ParentID = &id
+	return err
+}
+
 func pageLimit(n int) int {
 	if n <= 0 {
 		return DefaultLimit
@@ -427,6 +448,13 @@ func pageLimit(n int) int {
 func (c *controller) SearchIssues(ctx context.Context, req projectentity.SearchIssuesRequest) (projectentity.IssuePage, error) {
 	if _, err := c.repo.GetTeamMember(ctx, req.TeamID, req.UserID); err != nil {
 		return projectentity.IssuePage{}, err
+	}
+	if req.Parent != nil {
+		id, err := c.numbered(ctx, req.UserID, req.TeamID, *req.Parent)
+		if err != nil {
+			return projectentity.IssuePage{}, err
+		}
+		req.ParentID = id
 	}
 	limit := pageLimit(req.Limit)
 	f := projectrepo.IssueFilter{
@@ -528,7 +556,7 @@ func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.Iss
 	}
 	for _, t := range tasks {
 		out.Tasks = append(out.Tasks, projectentity.IssueTask{
-			TaskID: t.TaskID, Title: t.Title, Status: t.Status, Owner: projectentity.TeamOwner{UserID: t.UserID, Name: t.OwnerName, Picture: t.OwnerPicture},
+			TaskID: t.TaskID, Title: t.Title, Status: t.Status, Role: projectmapper.FromIssueTaskRoleModelToEntity(t.Role), Owner: projectentity.TeamOwner{UserID: t.UserID, Name: t.OwnerName, Picture: t.OwnerPicture},
 			Workspace: projectentity.IssueWorkspace{WorkspaceID: t.WorkspaceID, TeamWorkspaceID: t.TeamWorkspaceID, Name: t.ShownIn()},
 			Agent:     t.AgentName, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		})
@@ -562,6 +590,9 @@ func (c *controller) CreateIssue(ctx context.Context, req projectentity.CreateIs
 	}
 	if req.Fields.ProjectID == nil {
 		return projectentity.IssueDetail{}, invalid("an issue is created in a project")
+	}
+	if err := c.parentOf(ctx, req.UserID, req.TeamID, &req.Fields); err != nil {
+		return projectentity.IssueDetail{}, err
 	}
 	u, err := update(req.Fields)
 	if err != nil {
@@ -616,6 +647,9 @@ func (c *controller) UpdateIssue(ctx context.Context, req projectentity.UpdateIs
 	if req.Version < 1 {
 		return projectentity.Issue{}, invalid("a change sends the issue's version it was made from")
 	}
+	if err := c.parentOf(ctx, req.UserID, req.TeamID, &req.Fields); err != nil {
+		return projectentity.Issue{}, err
+	}
 	u, err := update(req.Fields)
 	if err != nil {
 		return projectentity.Issue{}, err
@@ -651,6 +685,29 @@ func (c *controller) DeleteIssue(ctx context.Context, ref projectentity.IssueRef
 	return nil
 }
 
+// MaxInstructions is the most bytes of instructions a task working on an
+// issue takes.
+const MaxInstructions = 16 << 10
+
+// roleLines open the body of a task working on an issue, one a role. The
+// page's Work on it says the same (roleLine in useIssues.js).
+var roleLines = map[projectentity.IssueTaskRole]string{
+	projectentity.IssueTaskRoleBuild:  "Role: build. Do the work this issue describes.",
+	projectentity.IssueTaskRoleReview: "Role: review. Review the work already done on this issue, its pull request and the tasks before this one; don't redo it.",
+	projectentity.IssueTaskRoleFix:    "Role: fix. Fix what the review of this issue found.",
+}
+
+// withRole is the body of a task working on an issue: its role's line, the
+// instructions when there are any, then the rest, the issue's own body
+// (taskBody) or the one the caller sent.
+func withRole(role projectentity.IssueTaskRole, instructions, rest string) string {
+	b := roleLines[role] + "\n\n"
+	if in := strings.TrimSpace(instructions); in != "" {
+		b += in + "\n\n"
+	}
+	return b + rest
+}
+
 // taskBody is the body of a task working on an issue: its identifier, a
 // link to its page, and its description.
 func (c *controller) taskBody(teamID int64, iss projectentity.Issue) string {
@@ -666,6 +723,13 @@ func (c *controller) taskBody(teamID int64, iss projectentity.Issue) string {
 func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIssueRequest) (projectentity.WorkOnIssueResponse, error) {
 	if req.WorkspaceID == 0 {
 		return projectentity.WorkOnIssueResponse{}, invalid("name the workspace the task works in")
+	}
+	role, ok := projectentity.ParseIssueTaskRole(req.Role)
+	if !ok {
+		return projectentity.WorkOnIssueResponse{}, invalid("a task's role is build, review or fix")
+	}
+	if len(req.Instructions) > MaxInstructions {
+		return projectentity.WorkOnIssueResponse{}, invalid("instructions are at most 16 KiB")
 	}
 	r, err := c.get(ctx, req.Ref)
 	if err != nil {
@@ -683,13 +747,14 @@ func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIs
 	if req.Body != nil && strings.TrimSpace(*req.Body) != "" {
 		t.Body = *req.Body
 	}
+	t.Body = withRole(role, req.Instructions, t.Body)
 	if t.Assignee == "" {
 		t.Assignee = "agent"
 	}
-	work := &projectentity.IssueWork{TeamID: req.Ref.TeamID, IssueID: iss.ID, MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject)}
+	work := &projectentity.IssueWork{TeamID: req.Ref.TeamID, IssueID: iss.ID, MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject), Role: role}
 	created, err := c.createTask(ctx, t, c.storeWork(work))
 	if err != nil {
-		return projectentity.WorkOnIssueResponse{}, fromRepo(err, iss.Identifier)
+		return projectentity.WorkOnIssueResponse{}, c.workRefusal(ctx, req.WorkspaceID, err, iss.Identifier)
 	}
 	if c.bodies != nil {
 		c.bodies.FromBody(ctx, issuelink.Task{ID: created.ID, UserID: created.UserID, WorkspaceID: created.WorkspaceID, IssueID: iss.ID},
@@ -719,6 +784,19 @@ func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIs
 	return out, nil
 }
 
+// workRefusal is why a task could not start on the issue identifier names
+// in workspaceID. A fork works on its parent's share: when that is missing,
+// the refusal names the parent to share.
+func (c *controller) workRefusal(ctx context.Context, workspaceID int64, err error, identifier string) error {
+	if errors.Is(err, projectrepo.ErrWorkspaceTasksHidden) {
+		if w, werr := c.repo.TeamWorkspaceInfo(ctx, workspaceID); werr == nil && w.ForkOfID != 0 {
+			return invalid(w.Name + " follows " + w.SharedName + ", which is not shared with the team with its tasks visible: share " +
+				w.SharedName + " before working on an issue in its fork")
+		}
+	}
+	return fromRepo(err, identifier)
+}
+
 // storeWork saves a task working on the issue work names, in the
 // transaction that saves the task, with the issue's task and its project's
 // workspace, and fills in what it did.
@@ -728,7 +806,8 @@ func (c *controller) storeWork(work *projectentity.IssueWork) func(tx *gorm.DB, 
 			return projectentity.ErrIssueTaskStatus
 		}
 		done, err := c.repo.StoreIssueTask(tx.Statement.Context, tx, t, projectrepo.IssueWork{
-			TeamID: work.TeamID, IssueID: work.IssueID, MapID: c.nextID(), MaxWorkspaces: work.MaxWorkspaces, At: c.now(),
+			TeamID: work.TeamID, IssueID: work.IssueID, MapID: c.nextID(), MaxWorkspaces: work.MaxWorkspaces,
+			Role: projectmapper.FromIssueTaskRoleEntityToModel(work.Role), At: c.now(),
 		})
 		if err != nil {
 			return err

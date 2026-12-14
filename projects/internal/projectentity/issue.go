@@ -211,11 +211,34 @@ type IssueCycleError struct {
 
 func (e *IssueCycleError) Error() string { return e.Message }
 
+// IssueTaskRole is the step a task takes on its issue: build does the work
+// the issue describes, review reviews the work done on it, and fix fixes
+// what a review found.
+type IssueTaskRole string
+
+const (
+	IssueTaskRoleBuild  IssueTaskRole = "build"
+	IssueTaskRoleReview IssueTaskRole = "review"
+	IssueTaskRoleFix    IssueTaskRole = "fix"
+)
+
+// ParseIssueTaskRole reads a role by its name; "" is build, the default.
+func ParseIssueTaskRole(s string) (IssueTaskRole, bool) {
+	switch r := IssueTaskRole(s); r {
+	case "":
+		return IssueTaskRoleBuild, true
+	case IssueTaskRoleBuild, IssueTaskRoleReview, IssueTaskRoleFix:
+		return r, true
+	}
+	return "", false
+}
+
 // IssueTask is a task working on an issue, as the issue page lists it.
 type IssueTask struct {
 	TaskID    int64
 	Title     string
 	Status    string
+	Role      IssueTaskRole
 	Owner     TeamOwner
 	Workspace IssueWorkspace
 	Agent     string
@@ -349,14 +372,16 @@ type SearchIssuesRequest struct {
 	ProjectIDs  []int64
 	MilestoneID int64
 	ParentID    int64
-	TopLevel    bool
-	Statuses    []IssueStatus
-	Priorities  []IssuePriority
-	Assignee    IssueAssignee
-	WorkedBy    int64
-	Blocked     *bool
-	Limit       int
-	Cursor      int64
+	// Parent names the parent by its identifier instead of ParentID.
+	Parent     *IssueRef
+	TopLevel   bool
+	Statuses   []IssueStatus
+	Priorities []IssuePriority
+	Assignee   IssueAssignee
+	WorkedBy   int64
+	Blocked    *bool
+	Limit      int
+	Cursor     int64
 }
 
 // IssueFields are an issue's settable fields. On an update a nil field is
@@ -373,6 +398,9 @@ type IssueFields struct {
 	AssigneeUserID *int64
 	DueDate        *Day
 	SortOrder      *float64
+	// Parent names the parent by its identifier, like ENG-15, instead of
+	// ParentID.
+	Parent *IssueRef
 }
 
 // CreateIssueRequest creates an issue in a team's project (Fields.ProjectID).
@@ -429,6 +457,10 @@ type WorkOnIssueRequest struct {
 	// title, and its identifier, link and description.
 	Title string
 	Body  *string
+	// Role is the step the task takes, build when empty; Instructions,
+	// markdown, come after its role line in the body, before the rest.
+	Role         string
+	Instructions string
 	// BySupervisor says the supervisor's issue tool starts it, so the task
 	// is put down to the supervisor workspace, as its task tool's are.
 	BySupervisor bool
@@ -450,6 +482,7 @@ type IssueWork struct {
 	TeamID        int64
 	IssueID       int64
 	MaxWorkspaces int64
+	Role          IssueTaskRole
 	// MappedWorkspace and ProjectID are filled in once the task is created:
 	// the workspace put on the project, 0 for none.
 	MappedWorkspace int64

@@ -610,13 +610,13 @@ describe('WorkOnIssueModal', () => {
   it('sends the workspace, an agent and the title, and the body only once changed', async () => {
     const { emitted } = await mount(WorkOnIssueModal, props());
     await submit('form');
-    expect(api.workOnIssue).toHaveBeenCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'agent', title: 'PLT-6 Login' });
+    expect(api.workOnIssue).toHaveBeenCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'agent', title: 'PLT-6 Login', role: 'build' });
     expect(emitted.started).toEqual([{ task: { id: 'tk1' } }]);
 
     await type($('[data-test=work-title]'), '  Fix login  ');
     await type($('[data-test=work-body]'), 'Just fix it.');
     await submit('form');
-    expect(api.workOnIssue).toHaveBeenLastCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'agent', title: 'Fix login', body: 'Just fix it.' });
+    expect(api.workOnIssue).toHaveBeenLastCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'agent', title: 'Fix login', role: 'build', body: 'Just fix it.' });
   });
 
   it('sends the agent picked, with its model and effort, or none for them', async () => {
@@ -639,7 +639,62 @@ describe('WorkOnIssueModal', () => {
     await pickKind('work-human');
     expect($('[data-test=agent-chip]')).toBeNull();
     await submit('form');
-    expect(api.workOnIssue).toHaveBeenCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'human', title: 'PLT-6 Login' });
+    expect(api.workOnIssue).toHaveBeenCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'human', title: 'PLT-6 Login', role: 'build' });
+  });
+
+  it('takes a step: its line opens the body, the title names it, and the instructions go with it', async () => {
+    await mount(WorkOnIssueModal, props());
+    expect(text($('[data-test=work-role-line]'))).toBe('Role: build. Do the work this issue describes.');
+    expect($('[data-test=work-instructions]').placeholder).toBe('Anything the issue leaves out (optional)');
+    await pickKind('work-role-review');
+    expect(text($('[data-test=work-role-line]'))).toMatch(/^Role: review\. Review the work already done on this issue/);
+    expect($('[data-test=work-title]').value).toBe('Review PLT-6 Login');
+    expect($('[data-test=work-instructions]').placeholder).toBe('What the review looks at, such as the pull request (optional)');
+    await pickKind('work-role-fix');
+    expect($('[data-test=work-title]').value).toBe('Fix PLT-6 Login');
+    await type($('[data-test=work-instructions]'), 'The redirect loops.');
+    await submit('form');
+    expect(api.workOnIssue).toHaveBeenLastCalledWith('t1', 'i1',
+      { workspaceId: '1', assignee: 'agent', title: 'Fix PLT-6 Login', role: 'fix', instructions: 'The redirect loops.' });
+  });
+
+  it('keeps a title changed by hand when the step changes, and sends no blank instructions', async () => {
+    await mount(WorkOnIssueModal, props());
+    await type($('[data-test=work-title]'), 'Look at login');
+    await type($('[data-test=work-instructions]'), '   ');
+    await pickKind('work-role-review');
+    expect($('[data-test=work-title]').value).toBe('Look at login');
+    await submit('form');
+    expect(api.workOnIssue).toHaveBeenLastCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'agent', title: 'Look at login', role: 'review' });
+  });
+
+  it('refuses instructions over 16 KiB, counted in bytes, before anything is sent', async () => {
+    await mount(WorkOnIssueModal, props());
+    await type($('[data-test=work-instructions]'), 'é'.repeat(8 * 1024));
+    expect($('[data-test=work-submit]').disabled).toBe(false);
+    await type($('[data-test=work-instructions]'), `${'é'.repeat(8 * 1024)}x`);
+    expect(text($('[data-test=work-modal]'))).toContain('At most 16 KiB of instructions.');
+    expect($('[data-test=work-submit]').disabled).toBe(true);
+    await submit('form');
+    expect(api.workOnIssue).not.toHaveBeenCalled();
+  });
+
+  it('offers your forks under their parent, and says a fork off the project adds its parent', async () => {
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [...teamWorkspaces,
+      { id: 4, name: 'agentrq-code-fork001', owner: mine, tasks: true, forkOfId: 1 },
+      { id: 5, name: 'docs-fork002', owner: mine, tasks: true, forkOfId: 2 },
+      { id: 6, name: 'hers-fork001', owner: { userId: 8 }, tasks: true, forkOfId: 3 }] });
+    await mount(WorkOnIssueModal, props());
+    $('[data-test=work-workspace]').click();
+    await flush();
+    const options = $$('[data-test=work-workspace-option]');
+    expect(options.map(text)).toEqual(['agentrq-code on this project', 'fork001 on this project', 'docs adds it to the project', 'fork002 adds docs to the project']);
+    expect(options.map((o) => !!o.querySelector('[data-test=launch-target-fork]'))).toEqual([false, true, false, true]);
+    options[3].dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
+    await flush();
+    expect(plain($('[data-test=work-adds]'))).toBe('docs isn\'t working on Ops yet. Working on it in its fork adds it, so its agents can reach this project\'s issues.');
+    await submit('form');
+    expect(api.workOnIssue).toHaveBeenLastCalledWith('t1', 'i1', expect.objectContaining({ workspaceId: '5' }));
   });
 
   it('creates nothing without a title', async () => {

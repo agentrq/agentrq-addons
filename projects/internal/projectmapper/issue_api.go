@@ -80,7 +80,8 @@ func optionalID(q string) (int64, bool) {
 // FromHTTPRequestToSearchIssuesRequestEntity reads a search of the team's
 // issues: ?q= (words of a title, or an identifier), ?project=, ?milestone=,
 // ?status= and ?priority= (comma-separated), ?assignee= (me, unassigned or
-// a member), ?workedBy= (me or a member), ?parent= (an issue, or none for
+// a member), ?workedBy= (me or a member), ?parent= (an issue's id or
+// identifier, or none for
 // top-level issues only), ?blocked= (true: waiting on an open issue; false:
 // on none), ?limit= and ?cursor=. nil when one is not valid.
 func FromHTTPRequestToSearchIssuesRequestEntity(query func(string) string, userID, teamID int64) *projectentity.SearchIssuesRequest {
@@ -118,8 +119,10 @@ func FromHTTPRequestToSearchIssuesRequestEntity(query func(string) string, userI
 	case "none":
 		rq.TopLevel = true
 	default:
-		if rq.ParentID, ok = optionalID(p); !ok {
-			return nil
+		if rq.Parent = identifierRef(&p); rq.Parent == nil {
+			if rq.ParentID, ok = optionalID(p); !ok {
+				return nil
+			}
 		}
 	}
 	switch b := query("blocked"); b {
@@ -164,12 +167,31 @@ func FromIssueRequestViewToIssueFieldsEntity(v projectview.IssueRequest) *projec
 	for _, p := range []struct {
 		from *string
 		to   **int64
-	}{{v.ProjectID, &f.ProjectID}, {v.MilestoneID, &f.MilestoneID}, {v.ParentID, &f.ParentID}, {v.AssigneeUserID, &f.AssigneeUserID}} {
+	}{{v.ProjectID, &f.ProjectID}, {v.MilestoneID, &f.MilestoneID}, {v.AssigneeUserID, &f.AssigneeUserID}} {
 		if *p.to, ok = optionalIDField(p.from); !ok {
 			return nil
 		}
 	}
+	if f.Parent = identifierRef(v.ParentID); f.Parent == nil {
+		if f.ParentID, ok = optionalIDField(v.ParentID); !ok {
+			return nil
+		}
+	}
 	return f
+}
+
+// identifierRef is the issue a field names by its identifier, like ENG-15;
+// nil when it is left out or is not an identifier.
+func identifierRef(s *string) *projectentity.IssueRef {
+	if s == nil {
+		return nil
+	}
+	m := issueIdentifier.FindStringSubmatch(strings.TrimSpace(*s))
+	if m == nil {
+		return nil
+	}
+	n, _ := strconv.ParseInt(m[2], 10, 64)
+	return &projectentity.IssueRef{Key: strings.ToUpper(m[1]), Number: n}
 }
 
 // FromWorkOnIssueRequestViewToWorkOnIssueRequestEntity is the task a
@@ -182,7 +204,7 @@ func FromWorkOnIssueRequestViewToWorkOnIssueRequestEntity(v projectview.WorkOnIs
 	return &projectentity.WorkOnIssueRequest{Ref: ref, WorkspaceID: ws, Task: projectentity.TaskChoices{
 		Assignee: v.Assignee, AllowAllCommands: v.AllowAllCommands, ClearContext: v.ClearContext,
 		ChosenAgent: v.ChosenAgent, ChosenModel: v.ChosenModel, ChosenEffort: v.ChosenEffort,
-	}, Title: v.Title, Body: v.Body}
+	}, Title: v.Title, Body: v.Body, Role: v.Role, Instructions: v.Instructions}
 }
 
 func fromTeamOwnerEntity(o projectentity.TeamOwner) projectview.TeamOwner {
@@ -242,7 +264,7 @@ func FromIssueDetailEntityToView(d projectentity.IssueDetail) projectview.IssueR
 		out.Parent = &p
 	}
 	for n, t := range d.Tasks {
-		out.Tasks[n] = projectview.IssueTask{TaskID: id62(t.TaskID), Title: t.Title, Status: t.Status, Owner: fromTeamOwnerEntity(t.Owner),
+		out.Tasks[n] = projectview.IssueTask{TaskID: id62(t.TaskID), Title: t.Title, Status: t.Status, Role: string(t.Role), Owner: fromTeamOwnerEntity(t.Owner),
 			Workspace: fromIssueWorkspaceEntity(t.Workspace), Agent: t.Agent, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	}
 	return out

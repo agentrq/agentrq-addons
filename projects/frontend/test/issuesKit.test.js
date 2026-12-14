@@ -27,7 +27,7 @@ vi.mock('../../../agentrq/frontend/src/useEventBus', async () => {
 
 import {
   ISSUE_ABOUT, debounced, filtered, historyPhrase, historyWho, issueProblem, issueQuery, loadAllIssues, loadHistory,
-  openTaskNote, sortTasks, workBody, workChoices,
+  ISSUE_TASK_ROLES, MAX_INSTRUCTIONS, openTaskNote, roleLabel, roleLine, sortTasks, workBody, workChoices, workTitle,
 } from '../composables/useIssues';
 import { CHANGED_ELSEWHERE, projectProgress, useProjectEvents, workingPeople } from '../composables/useProjects';
 import { PEOPLE, agentLabel, isOpenTask, issueRowOf } from '../utils/projects';
@@ -233,6 +233,36 @@ describe('Work on it', () => {
       { id: '2', name: 'docs', mapped: false },
     ]);
     expect(workChoices()).toEqual([]);
+  });
+
+  it('offers your forks under their parent, on the project when their parent is', () => {
+    const team = [
+      { id: 1, name: 'agentrq-code', owner: { userId: 7 }, tasks: true },
+      { id: 2, name: 'docs', owner: { userId: 7 }, tasks: true },
+      { id: 9, name: 'agentrq-code-fork001', owner: { userId: 7 }, tasks: true, forkOfId: 1 },
+      { id: 8, name: 'notes', owner: { userId: 7 }, tasks: true, forkOfId: 2 },
+      { id: 6, name: 'orphan-fork001', owner: { userId: 7 }, tasks: true, forkOfId: 5 },
+    ];
+    expect(workChoices(team, '7', [{ workspaceId: 1, name: 'agentrq-code', owner: { userId: 7 } }])).toEqual([
+      { id: '1', name: 'agentrq-code', mapped: true },
+      { id: '9', name: 'agentrq-code-fork001', label: 'fork001', fork: true, parentName: 'agentrq-code', mapped: true },
+      { id: '2', name: 'docs', mapped: false },
+      { id: '8', name: 'notes', label: 'notes', fork: true, parentName: 'docs', mapped: false },
+    ]);
+  });
+
+  it('names each step, its line as the server writes it, and the title it starts', () => {
+    expect(ISSUE_TASK_ROLES.map((r) => r.value)).toEqual(['build', 'review', 'fix']);
+    expect([roleLabel('review'), roleLabel('fix'), roleLabel('build'), roleLabel(undefined)]).toEqual(['Review', 'Fix', 'Build', 'Build']);
+    // Word for word as roleLines in the issue controller.
+    expect(roleLine('build')).toBe('Role: build. Do the work this issue describes.');
+    expect(roleLine('review')).toBe('Role: review. Review the work already done on this issue, its pull request and the tasks before this one; don\'t redo it.');
+    expect(roleLine('fix')).toBe('Role: fix. Fix what the review of this issue found.');
+    expect(roleLine(undefined)).toBe(roleLine('build'));
+    expect(MAX_INSTRUCTIONS).toBe(16384);
+    const iss = { identifier: 'PLT-6', title: 'Login' };
+    expect([workTitle(iss), workTitle(iss, 'review'), workTitle(iss, 'fix')]).toEqual(['PLT-6 Login', 'Review PLT-6 Login', 'Fix PLT-6 Login']);
+    expect([...workTitle({ identifier: 'PLT-6', title: 'x'.repeat(300) }, 'review')]).toHaveLength(255);
   });
 
   it('starts the task\'s body from the identifier, the title, the link and the description', () => {
