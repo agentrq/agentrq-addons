@@ -280,6 +280,8 @@ describe('IssueList', () => {
       issue({ id: 'b2', status: 'completed', milestoneId: 'm1', sortOrder: 1 }),
       issue({ id: 'b1', status: 'ongoing', milestoneId: 'm1', sortOrder: 9 }),
       issue({ id: 'b3', status: 'ongoing', milestoneId: 'm1', sortOrder: 10, parentId: 'b1' }),
+      // A sub-issue in another status than its parent's still sits under it.
+      issue({ id: 'b4', status: 'notstarted', milestoneId: 'm1', sortOrder: 0, parentId: 'b1' }),
       issue({ id: 'n1', status: 'backlog' }),
       issue({ id: 'x1', status: 'backlog', milestoneId: 'gone' }),
     ];
@@ -290,9 +292,9 @@ describe('IssueList', () => {
       // Later has no issue shown: no group.
       expect($$('section').map((s) => s.getAttribute('data-test'))).toEqual(['issue-group-m1', 'issue-group-m2', 'issue-group-none']);
       expect($$('[data-test=issue-group-name]').map((s) => s.textContent)).toEqual(['Beta', 'GA', 'No milestone']);
-      expect($('[data-test=issue-group-m1] [data-test=issue-group-count]').textContent).toBe('3');
-      // Ongoing before Completed, a sub-issue under its parent; an issue on a milestone gone since goes with No milestone.
-      expect(ids($$, 'm1')).toEqual(['b1', 'b3', 'b2']);
+      expect($('[data-test=issue-group-m1] [data-test=issue-group-count]').textContent).toBe('4');
+      // Ongoing before Completed, sub-issues under their parent whatever their status; an issue on a milestone gone since goes with No milestone.
+      expect(ids($$, 'm1')).toEqual(['b1', 'b4', 'b3', 'b2']);
       expect(ids($$, 'none')).toEqual(['n1', 'x1']);
       // Under its milestone's heading a row does not name it again.
       expect($$('[data-test=issue-milestone]')).toEqual([]);

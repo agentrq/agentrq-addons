@@ -81,7 +81,17 @@ const statusOrder = (issues) => {
   const known = ISSUE_STATUSES.map((s) => s.value);
   return [...known, ...[...new Set(issues.map((i) => i.status))].filter((s) => !known.includes(s))];
 };
-const byStatus = (issues) => statusOrder(issues).flatMap((status) => nestIssues(issues.filter((i) => i.status === status)));
+// One milestone's rows: each parent with its sub-issues under it, whatever
+// their statuses, the parents going by status.
+const byStatus = (issues) => {
+  const order = statusOrder(issues);
+  const blocks = [];
+  for (const r of nestIssues(issues)) {
+    if (r.depth) blocks.at(-1).push(r);
+    else blocks.push([r]);
+  }
+  return blocks.sort((a, b) => order.indexOf(a[0].issue.status) - order.indexOf(b[0].issue.status)).flat();
+};
 const reached = (m) => !!m.done && m.done === m.total;
 // By milestone, in their order; an issue on a milestone not here (one just
 // deleted) goes with No milestone, which comes last.
