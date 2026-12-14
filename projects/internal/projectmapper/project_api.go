@@ -145,7 +145,7 @@ func FromProjectEntityToView(p projectentity.Project) projectview.Project {
 func FromProjectMilestoneEntityToView(m projectentity.ProjectMilestone) projectview.ProjectMilestone {
 	return projectview.ProjectMilestone{
 		ID: id62(m.ID), ProjectID: id62(m.ProjectID), Name: m.Name, Description: m.Description, TargetDate: m.TargetDate,
-		SortOrder: m.SortOrder, Version: m.Version, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+		SortOrder: m.SortOrder, Version: m.Version, Done: m.Done, Total: m.Total, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}
 }
 

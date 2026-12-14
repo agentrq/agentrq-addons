@@ -837,6 +837,13 @@ func TestIssueSearch(t *testing.T) {
 		if none, err := g.r.ProjectIssueCounts(ctx, nil); err != nil || len(none) != 0 {
 			t.Errorf("no project counted: %v, %v", none, err)
 		}
+		mc, err := g.r.MilestoneIssueCounts(ctx, g.p.ID)
+		if err != nil || len(mc) != 1 || mc[0] != (MilestoneIssueCount{MilestoneID: 74, Status: projectmodel.IssueStatusOngoing, N: 1}) {
+			t.Errorf("milestone counts %+v, %v", mc, err)
+		}
+		if none, err := g.r.MilestoneIssueCounts(ctx, archived.ID); err != nil || len(none) != 0 {
+			t.Errorf("a project with no issue on a milestone counted: %v, %v", none, err)
+		}
 		w, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID, archived.ID})
 		if err != nil || len(w) != 1 || w[0].UserID != pjBob || w[0].Name != "Bob" || w[0].ProjectID != g.p.ID {
 			t.Errorf("workers %+v, %v", w, err)
@@ -965,6 +972,7 @@ func TestIssueQueriesUseIndexes(t *testing.T) {
 			{"an issue's tasks", func() error { _, err := g.r.ListIssueTasks(ctx, iss.ID); return err }},
 			{"an issue's history", func() error { _, err := g.r.ListIssueActivities(ctx, iss.ID, 20, 0); return err }},
 			{"projects counted", func() error { _, err := g.r.ProjectIssueCounts(ctx, []int64{g.p.ID}); return err }},
+			{"milestones counted", func() error { _, err := g.r.MilestoneIssueCounts(ctx, g.p.ID); return err }},
 			{"projects' workers", func() error { _, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID}); return err }},
 			{"a task moving", func() error {
 				_, err := g.r.UpdateTask(ctx, coremodel.Task{ID: task.ID, Status: "ongoing", UpdatedAt: teamT0})

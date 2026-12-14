@@ -284,6 +284,21 @@ func (mr *MockRepositoryMockRecorder) ListWorkspaceProjects(arg0, arg1, arg2 int
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWorkspaceProjects", reflect.TypeOf((*MockRepository)(nil).ListWorkspaceProjects), arg0, arg1, arg2)
 }
 
+// MilestoneIssueCounts mocks base method.
+func (m *MockRepository) MilestoneIssueCounts(arg0 context.Context, arg1 int64) ([]projectrepo.MilestoneIssueCount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MilestoneIssueCounts", arg0, arg1)
+	ret0, _ := ret[0].([]projectrepo.MilestoneIssueCount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MilestoneIssueCounts indicates an expected call of MilestoneIssueCounts.
+func (mr *MockRepositoryMockRecorder) MilestoneIssueCounts(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MilestoneIssueCounts", reflect.TypeOf((*MockRepository)(nil).MilestoneIssueCounts), arg0, arg1)
+}
+
 // ProjectIssueCounts mocks base method.
 func (m *MockRepository) ProjectIssueCounts(arg0 context.Context, arg1 []int64) ([]projectrepo.ProjectIssueCount, error) {
 	m.ctrl.T.Helper()

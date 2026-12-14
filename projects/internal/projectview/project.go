@@ -52,15 +52,19 @@ type ProjectPeople struct {
 
 // ProjectMilestone is a step of a project.
 type ProjectMilestone struct {
-	ID          string    `json:"id"`
-	ProjectID   string    `json:"projectId"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	TargetDate  string    `json:"targetDate"`
-	SortOrder   float64   `json:"sortOrder"`
-	Version     int64     `json:"version"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID          string  `json:"id"`
+	ProjectID   string  `json:"projectId"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	TargetDate  string  `json:"targetDate"`
+	SortOrder   float64 `json:"sortOrder"`
+	Version     int64   `json:"version"`
+	// Done and Total count its issues as ProjectProgress counts a
+	// project's: completed out of all but rejected.
+	Done      int64     `json:"done"`
+	Total     int64     `json:"total"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // ProjectLink is a project's link: a Pano doc (docId, its title now) or a

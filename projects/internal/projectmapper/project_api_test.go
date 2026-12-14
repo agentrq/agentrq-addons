@@ -92,7 +92,7 @@ func TestProjectEntitiesRender(t *testing.T) {
 		`"targetDate":"","sortOrder":2,"createdBy":{"userId":"00000000002","name":"Bob","picture":"b"},"createdByWorkspaceId":"0000000001c",` +
 		`"version":3,"counts":{},"progress":{"completed":0,"total":0,"rejected":0},"working":{"people":[],"total":0},"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"}`
 	d := projectentity.ProjectDetail{Project: projectentity.Project{ID: 1, TeamID: 10, CreatedBy: owner, CreatedAt: at, UpdatedAt: at},
-		Milestones: []projectentity.ProjectMilestone{{ID: 4, ProjectID: 1, Name: "Beta", TargetDate: "2027-01-20", SortOrder: 1, Version: 1, CreatedAt: at, UpdatedAt: at}},
+		Milestones: []projectentity.ProjectMilestone{{ID: 4, ProjectID: 1, Name: "Beta", TargetDate: "2027-01-20", SortOrder: 1, Version: 1, Done: 2, Total: 5, CreatedAt: at, UpdatedAt: at}},
 		Links: []projectentity.ProjectLink{
 			{ID: 5, ProjectID: 1, Kind: projectentity.LinkKindPano, Provider: projectentity.LinkProviderAgentRQ, DocID: 7, Title: "plan", AddedBy: owner, CreatedAt: at},
 			{ID: 6, ProjectID: 1, Kind: projectentity.LinkKindRun, Provider: projectentity.LinkProviderGitHub, URL: "https://x.io", Title: "run", AddedBy: owner, ByWorkspaceID: 100, CreatedAt: at},
@@ -104,7 +104,7 @@ func TestProjectEntitiesRender(t *testing.T) {
 		`"priority":"none","lead":null,"startDate":"","targetDate":"","sortOrder":0,"createdBy":{"userId":"00000000002","name":"Bob","picture":"b"},` +
 		`"version":0,"counts":{},"progress":{"completed":0,"total":0,"rejected":0},"working":{"people":[],"total":0},"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"},` +
 		`"milestones":[{"id":"00000000004","projectId":"00000000001","name":"Beta","description":"","targetDate":"2027-01-20","sortOrder":1,"version":1,` +
-		`"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"}],` +
+		`"done":2,"total":5,"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"}],` +
 		`"links":[{"id":"00000000005","projectId":"00000000001","kind":"pano","provider":"agentrq","docId":"00000000007","title":"plan",` +
 		`"addedBy":{"userId":"00000000002","name":"Bob","picture":"b"},"createdAt":"2026-12-01T09:00:00Z"},` +
 		`{"id":"00000000006","projectId":"00000000001","kind":"run","provider":"github","url":"https://x.io","title":"run",` +

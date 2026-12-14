@@ -50,6 +50,7 @@ type Repository interface {
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
 	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error)
 	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]ProjectWorkerRow, error)
+	MilestoneIssueCounts(ctx context.Context, projectID int64) ([]MilestoneIssueCount, error)
 	CreateIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error)
 	GetIssue(ctx context.Context, userID, teamID, issueID int64) (IssueRow, error)
 	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (IssueRow, error)

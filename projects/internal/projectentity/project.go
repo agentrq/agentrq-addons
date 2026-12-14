@@ -266,6 +266,10 @@ type ProjectMilestone struct {
 	Version     int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// Done and Total count its issues as ProjectProgress counts a
+	// project's: completed out of all but rejected.
+	Done  int64
+	Total int64
 }
 
 // ProjectLink is a project's link: a Pano doc (DocID) or a URL.

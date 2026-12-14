@@ -297,3 +297,39 @@ func TestIssueKeyRoutes(t *testing.T) {
 	status, body = call(t, app, aliceID, http.MethodPost, teams, `{"name":"Launch","issueKey":"ENG"}`)
 	expectStatus(t, "a project with the team's key", status, http.StatusCreated, body)
 }
+
+// A project whose issues are under a milestone answers that milestone's
+// progress, on the project and on a milestone change: it once answered
+// 0 / 0 whatever its issues were.
+func TestMilestoneProgressIsAnswered(t *testing.T) {
+	app, db := projectServer(t)
+	teams := "/teams/" + coreID + "/projects"
+	status, body := call(t, app, aliceID, http.MethodPost, teams, `{"name":"Launch","issueKey":"ENG"}`)
+	expectStatus(t, "creating a project", status, http.StatusCreated, body)
+	id, _ := body["project"].(map[string]any)["id"].(string)
+	one := teams + "/" + id
+	status, body = call(t, app, aliceID, http.MethodPost, one+"/milestones", `{"name":"Beta"}`)
+	expectStatus(t, "adding a milestone", status, http.StatusCreated, body)
+	ms, _ := body["id"].(string)
+	if body["done"] != float64(0) || body["total"] != float64(0) {
+		t.Errorf("a new milestone answered %v", body)
+	}
+	projectID, milestoneID := monoflake.IDFromBase62(id).Int64(), monoflake.IDFromBase62(ms).Int64()
+	for i, st := range []projectmodel.IssueStatus{projectmodel.IssueStatusCompleted, projectmodel.IssueStatusOngoing, projectmodel.IssueStatusRejected} {
+		n := int64(i + 1)
+		if err := db.Create(&projectmodel.Issue{ID: 8000 + n, TeamID: 10, Number: n, ProjectID: projectID, MilestoneID: milestoneID,
+			Title: "i", TitleKey: "i", Status: st, Version: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, body = call(t, app, aliceID, http.MethodGet, one, "")
+	expectStatus(t, "reading the project", status, http.StatusOK, body)
+	m, _ := body["milestones"].([]any)[0].(map[string]any)
+	if m["done"] != float64(1) || m["total"] != float64(2) {
+		t.Errorf("the milestone is %v / %v, want 1 / 2", m["done"], m["total"])
+	}
+	status, body = call(t, app, aliceID, http.MethodPatch, one+"/milestones/"+ms, `{"version":1,"name":"Beta 1"}`)
+	if status != http.StatusOK || body["done"] != float64(1) || body["total"] != float64(2) {
+		t.Errorf("changing the milestone answered %d %v", status, body)
+	}
+}

@@ -1082,6 +1082,24 @@ describe('TeamProjectView, the Issues tab', () => {
     expect(issueReads).toBe(3);
   });
 
+  it("an issue's change moves a milestone row's meter: the counts come from the project read again", async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1');
+    const count = (i) => text($$('[data-test="milestone-row"]')[i].querySelector('[data-test="progress-count"]'));
+    expect(count(1)).toBe('1 / 4');
+    const flag = (i) => $$('[data-test="milestone-row"]')[i].querySelector('[data-test=milestone-flag]').getAttribute('fill-opacity');
+    expect(flag(1)).toBe('0.18');
+
+    // Every issue in Beta completed elsewhere: its row fills.
+    api.getProject.mockResolvedValue(detail({ milestones: MILESTONES.map((m) => (m.id === 'm2' ? { ...m, done: 4, total: 4 } : m)) }));
+    await streamed({ type: 'team.issue.updated', teamId: 't1', payload: { id: 'i1' } });
+    await pause(250);
+    await flush();
+    expect(count(1)).toBe('4 / 4');
+    expect(flag(1)).toBe('1');
+    expect($$('[data-test="milestone-row"]')[1].querySelector('[role=progressbar]').getAttribute('aria-valuenow')).toBe('100');
+  });
+
   it('on the Overview, an issue change reads only the project', async () => {
     api.getProject.mockResolvedValue(detail());
     await mount(TeamProjectView, '/teams/t1/projects/p1');

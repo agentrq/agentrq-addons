@@ -160,6 +160,13 @@ type ProjectIssueCount struct {
 	N         int64
 }
 
+// MilestoneIssueCount is how many of a milestone's issues are in a status.
+type MilestoneIssueCount struct {
+	MilestoneID int64
+	Status      projectmodel.IssueStatus
+	N           int64
+}
+
 // ProjectWorkerRow is a member working on a project now: the owner of an
 // open task of one of its issues; the latest active come first.
 type ProjectWorkerRow struct {
@@ -564,6 +571,15 @@ func (r *repository) ProjectIssueCounts(ctx context.Context, projectIDs []int64)
 	}
 	err := r.conn(ctx).Model(&projectmodel.Issue{}).Select("project_id, status, COUNT(*) AS n").
 		Where("project_id IN ?", projectIDs).Group("project_id, status").Scan(&rows).Error
+	return rows, err
+}
+
+// MilestoneIssueCounts counts the project's issues on a milestone, by
+// milestone and status, in one query.
+func (r *repository) MilestoneIssueCounts(ctx context.Context, projectID int64) ([]MilestoneIssueCount, error) {
+	rows := []MilestoneIssueCount{}
+	err := r.conn(ctx).Model(&projectmodel.Issue{}).Select("milestone_id, status, COUNT(*) AS n").
+		Where("project_id = ? AND milestone_id <> 0", projectID).Group("milestone_id, status").Scan(&rows).Error
 	return rows, err
 }
 

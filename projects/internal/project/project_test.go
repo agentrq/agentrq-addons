@@ -613,6 +613,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
 			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return([]projectmodel.ProjectMilestone{{ID: 1}}, nil)
+			r.EXPECT().MilestoneIssueCounts(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectLinks(any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its workspaces": {func(r *MockRepository) {
@@ -620,8 +621,16 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
 			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, nil)
+			r.EXPECT().MilestoneIssueCounts(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectLinks(any, any, any).Return([]projectrepo.ProjectLinkRow{{}}, nil)
 			r.EXPECT().ListProjectWorkspaces(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, its milestones' issues counted": {func(r *MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
+			r.EXPECT().ListProjectMilestones(any, any).Return([]projectmodel.ProjectMilestone{{ID: 1}}, nil)
+			r.EXPECT().MilestoneIssueCounts(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its issues counted": {func(r *MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
@@ -680,6 +689,13 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		}},
 		"change a milestone": {func(r *MockRepository) {
 			r.EXPECT().UpdateProjectMilestone(any, any, any).Return(projectmodel.ProjectMilestone{}, errDB)
+		}, func(c Controller) error {
+			_, err := c.UpdateMilestone(ctx, ref, projectentity.MilestoneFields{Name: ptr("m")})
+			return err
+		}},
+		"change a milestone, its issues counted": {func(r *MockRepository) {
+			r.EXPECT().UpdateProjectMilestone(any, any, any).Return(projectmodel.ProjectMilestone{ID: 9, ProjectID: 5}, nil)
+			r.EXPECT().MilestoneIssueCounts(any, any).Return(nil, errDB)
 		}, func(c Controller) error {
 			_, err := c.UpdateMilestone(ctx, ref, projectentity.MilestoneFields{Name: ptr("m")})
 			return err
@@ -779,6 +795,81 @@ func TestProjectIssuesAreCounted(t *testing.T) {
 	}
 	if five.Working.Total != 4 || len(five.Working.People) != 3 || five.Working.People[2].UserID != 3 || six.Working.Total != 0 || six.Working.People == nil {
 		t.Errorf("working %+v and %+v, want three of four, and nobody", five.Working, six.Working)
+	}
+}
+
+// A milestone's progress counts its issues as a project's does: completed
+// out of all but rejected. Sub-issues count where their own milestone puts
+// them, a count on no milestone of the project is left out, and an issue
+// moved or deleted moves the counts with it.
+func TestMilestoneIssuesAreCounted(t *testing.T) {
+	f := newFixture(t)
+	d := f.create(t, "Launch", "ongoing")
+	ref := projectentity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: d.Project.ID}
+	beta, err := f.c.CreateMilestone(f.ctx, ref, projectentity.MilestoneFields{Name: ptr("Beta")})
+	if err != nil || beta.Done != 0 || beta.Total != 0 {
+		t.Fatalf("a new milestone = %+v, %v", beta, err)
+	}
+	ga, err := f.c.CreateMilestone(f.ctx, ref, projectentity.MilestoneFields{Name: ptr("GA")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := f.c.CreateMilestone(f.ctx, ref, projectentity.MilestoneFields{Name: ptr("Later")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := f.create(t, "Other", "ongoing")
+	n := int64(0)
+	issue := func(projectID, milestoneID, parentID int64, st projectmodel.IssueStatus) int64 {
+		t.Helper()
+		n++
+		iss := projectmodel.Issue{ID: 900 + n, TeamID: 1, Number: n, ProjectID: projectID, MilestoneID: milestoneID, ParentID: parentID,
+			Title: "i", TitleKey: "i", Status: st, Version: 1, CreatedAt: t0, UpdatedAt: t0}
+		if err := f.db.Create(&iss).Error; err != nil {
+			t.Fatal(err)
+		}
+		return iss.ID
+	}
+	done := issue(d.Project.ID, beta.ID, 0, projectmodel.IssueStatusCompleted)
+	issue(d.Project.ID, beta.ID, done, projectmodel.IssueStatusCompleted) // a sub-issue
+	issue(d.Project.ID, beta.ID, 0, projectmodel.IssueStatusOngoing)
+	issue(d.Project.ID, beta.ID, 0, projectmodel.IssueStatusRejected)
+	moving := issue(d.Project.ID, ga.ID, 0, projectmodel.IssueStatusNotStarted)
+	issue(d.Project.ID, 0, 0, projectmodel.IssueStatusCompleted)           // on no milestone
+	issue(other.Project.ID, beta.ID, 0, projectmodel.IssueStatusCompleted) // another project's, by a stray id
+
+	progress := func(what string, want map[int64][2]int64) {
+		t.Helper()
+		got, err := f.c.GetProject(f.ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Milestones) != len(want) {
+			t.Fatalf("%s: %d milestones, want %d", what, len(got.Milestones), len(want))
+		}
+		for _, m := range got.Milestones {
+			if w := want[m.ID]; m.Done != w[0] || m.Total != w[1] {
+				t.Errorf("%s: %s is %d / %d, want %d / %d", what, m.Name, m.Done, m.Total, w[0], w[1])
+			}
+		}
+	}
+	progress("at first", map[int64][2]int64{beta.ID: {2, 3}, ga.ID: {0, 1}, empty.ID: {0, 0}})
+
+	if err := f.db.Model(&projectmodel.Issue{}).Where("id = ?", moving).Updates(map[string]any{"milestone_id": beta.ID, "status": projectmodel.IssueStatusCompleted}).Error; err != nil {
+		t.Fatal(err)
+	}
+	progress("an issue moved to Beta and completed", map[int64][2]int64{beta.ID: {3, 4}, ga.ID: {0, 0}, empty.ID: {0, 0}})
+
+	if err := f.db.Delete(&projectmodel.Issue{}, done).Error; err != nil {
+		t.Fatal(err)
+	}
+	progress("a completed issue deleted", map[int64][2]int64{beta.ID: {2, 3}, ga.ID: {0, 0}, empty.ID: {0, 0}})
+
+	mref := ref
+	mref.ID, mref.Version = beta.ID, 1
+	up, err := f.c.UpdateMilestone(f.ctx, mref, projectentity.MilestoneFields{Name: ptr("Beta 1")})
+	if err != nil || up.Done != 2 || up.Total != 3 {
+		t.Errorf("an updated milestone answers %+v, %v; want 2 / 3", up, err)
 	}
 }
 

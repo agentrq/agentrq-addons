@@ -45,7 +45,7 @@ const standIn = vi.hoisted(() => async (name, props, { draw = () => null } = {})
 vi.mock('../components/projects/IssuesToolbar.vue', () => standIn('IssuesToolbar', ['view', 'who', 'priority', 'blocked', 'milestone', 'query', 'members', 'me', 'milestones'], {
   draw: (p, hh) => [hh('input', { 'data-test': 'issue-search' }), hh('span', { 'data-test': 'toolbar-other', tabindex: 0 })],
 }));
-vi.mock('../components/projects/IssueList.vue', () => standIn('IssueList', ['issues', 'linkOf', 'emptyText'], {
+vi.mock('../components/projects/IssueList.vue', () => standIn('IssueList', ['issues', 'linkOf', 'emptyText', 'by', 'milestones'], {
   draw: (p, hh) => [
     ...p.issues.map((i) => hh('a', { 'data-row': '', 'data-test': 'row', href: p.linkOf(i) && '#', tabindex: 0 }, i.title)),
     p.issues.length ? null : hh('p', { 'data-test': 'list-empty' }, p.emptyText),
@@ -176,6 +176,15 @@ describe('IssuesTab', () => {
     await mount();
     expect(stub('IssuesToolbar').props.view).toBe('board');
     expect($('[data-stub="IssueBoard"]')).not.toBeNull();
+  });
+
+  it('opens on Milestones when stored, the list grouped by milestone', async () => {
+    localStorage.setItem(VIEW_KEY, 'milestones');
+    await mount();
+    expect(stub('IssuesToolbar').props.view).toBe('milestones');
+    expect($('[data-stub="IssueBoard"]')).toBeNull();
+    expect(stub('IssueList').props.by).toBe('milestone');
+    expect(stub('IssueList').props.milestones).toEqual(stub('IssuesToolbar').props.milestones);
   });
 
   it('a layout stored as anything else opens the list', async () => {
