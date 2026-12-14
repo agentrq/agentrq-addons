@@ -46,7 +46,7 @@
         In <span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.name }}</span><template v-if="picked.mapped">, your workspace on {{ projectName }}.</template><template v-else>, which this adds to {{ projectName }}.</template>
       </p>
 
-      <fieldset>
+      <fieldset ref="stepField">
         <legend :class="LABEL" class="mb-1.5">Step</legend>
         <SegmentedControl v-model="role" :options="ISSUE_TASK_ROLES" aria-label="Step" />
         <!-- What the task's body opens with, word for word. -->
@@ -87,7 +87,7 @@
 </template>
 
 <script setup>
-import { computed, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import AgentPickerChip from '../../../../agentrq/frontend/src/components/AgentPickerChip.vue';
 import BlockedMark from './BlockedMark.vue';
 import FieldError from '../../../../agentrq/frontend/src/components/FieldError.vue';
@@ -144,6 +144,7 @@ const assignee = ref('agent');
 const choice = ref(null);
 const role = ref('build');
 const instructions = ref('');
+const stepField = ref(null);
 
 const sharing = computed(() => teamSettings(props.teamId, 'workspaces'));
 const choices = computed(() => workChoices(teams.workspacesOf(props.teamId), props.me, props.projectWorkspaces));
@@ -161,8 +162,16 @@ const waitsOn = computed(() => waitsOnNote(props.blockedBy));
 const tooLong = computed(() => new TextEncoder().encode(instructions.value).length > MAX_INSTRUCTIONS);
 const canSubmit = computed(() => !!picked.value && !!title.value.trim() && !tooLong.value);
 
+// Where focus was when the dialog opened, to return it there on closing.
+let opener = null;
+
 watch(() => props.show, async (open) => {
-  if (!open) return;
+  if (!open) {
+    if (opener && opener.isConnected) opener.focus();
+    opener = null;
+    return;
+  }
+  opener = document.activeElement;
   error.value = '';
   assignee.value = 'agent';
   choice.value = null;
@@ -180,6 +189,9 @@ watch(() => props.show, async (open) => {
   body.value = startBody.value;
   workspaceId.value = choices.value[0]?.id || '';
   loading.value = false;
+  // Focus starts on the step: the workspace's list would open on focus.
+  await nextTick();
+  stepField.value?.querySelector('input:checked').focus();
 }, { immediate: true });
 
 // The title follows the step until it is changed by hand.

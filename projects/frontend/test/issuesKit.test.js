@@ -242,6 +242,8 @@ describe('Work on it', () => {
       { id: 9, name: 'agentrq-code-fork001', owner: { userId: 7 }, tasks: true, forkOfId: 1 },
       { id: 8, name: 'notes', owner: { userId: 7 }, tasks: true, forkOfId: 2 },
       { id: 6, name: 'orphan-fork001', owner: { userId: 7 }, tasks: true, forkOfId: 5 },
+      // Someone else's fork is never offered.
+      { id: 4, name: 'agentrq-code-fork002', owner: { userId: 3 }, tasks: true, forkOfId: 1 },
     ];
     expect(workChoices(team, '7', [{ workspaceId: 1, name: 'agentrq-code', owner: { userId: 7 } }])).toEqual([
       { id: '1', name: 'agentrq-code', mapped: true },

@@ -642,6 +642,26 @@ describe('WorkOnIssueModal', () => {
     expect(api.workOnIssue).toHaveBeenCalledWith('t1', 'i1', { workspaceId: '1', assignee: 'human', title: 'PLT-6 Login', role: 'build' });
   });
 
+  it('starts focus on the step, and gives it back to where it was on closing', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const { state } = await mount(WorkOnIssueModal, props({ show: false }));
+    state.show = true;
+    await flush();
+    expect(document.activeElement).toBe($('[data-test=work-role-build] input'));
+    state.show = false;
+    await flush();
+    expect(document.activeElement).toBe(opener);
+    // An opener gone meanwhile is left alone.
+    state.show = true;
+    await flush();
+    opener.remove();
+    state.show = false;
+    await flush();
+    expect(document.activeElement).not.toBe(opener);
+  });
+
   it('takes a step: its line opens the body, the title names it, and the instructions go with it', async () => {
     await mount(WorkOnIssueModal, props());
     expect(text($('[data-test=work-role-line]'))).toBe('Role: build. Do the work this issue describes.');

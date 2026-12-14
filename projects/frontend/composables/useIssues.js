@@ -140,7 +140,7 @@ export function workChoices(teamWorkspaces = [], me = '', onProject = []) {
   const mapped = onProject.filter((w) => String(w.owner?.userId) === String(me))
     .map((w) => ({ id: String(w.workspaceId), name: w.name, mapped: true }));
   const others = workspaceCandidates(teamWorkspaces, me, onProject).map((w) => ({ id: String(w.id), name: w.name, mapped: false }));
-  const forksOf = (parent) => teamWorkspaces.filter((w) => w.forkOfId && String(w.forkOfId) === parent.id)
+  const forksOf = (parent) => teamWorkspaces.filter((w) => w.forkOfId && String(w.forkOfId) === parent.id && String(w.owner?.userId) === String(me))
     .map((w) => ({ id: String(w.id), name: w.name, label: forkShortName(w, parent), fork: true, parentName: parent.name, mapped: parent.mapped }));
   return [...mapped, ...others].flatMap((p) => [p, ...forksOf(p)]);
 }
