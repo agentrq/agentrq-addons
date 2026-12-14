@@ -62,6 +62,13 @@ merge to `main` publishes (see [Releases](#releases)). `go.mod` names the server
 every module it needs; tidy with `go mod tidy -e`, since AgentRQ's own tests
 import mocks it generates and the submodule does not hold.
 
+### Developing
+
+`make dev` builds the add-ons in (`scripts/link.sh`, installing the submodule
+and its frontend dependencies if missing), then runs the server on :3000 and
+the frontend dev server on :5173, as `make dev` in AgentRQ does. `make stop`
+stops them.
+
 ### License keys
 
 A commercial license is a key: a JWT signed with the add-ons' Ed25519
