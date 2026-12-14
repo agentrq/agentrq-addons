@@ -2,10 +2,10 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// The `projects` block of the server's config on the admin pages: its place
-// among the Features, its settings in sections, and a line of help for each.
+// The `projects` block of the server's config on the admin pages: its
+// settings in sections, and a line of help for each. It names no feature, so
+// the sidebar lists it under Add-ons, with the other add-ons.
 export const adminConfig = {
-  features: ['projects'],
   sections: {
     projects: {
       off: 'Projects are off. These limits apply again once they are turned on.',
