@@ -132,10 +132,11 @@ describe('PriorityIcon', () => {
     const { $, $$ } = mount(PriorityIcon, { priority });
     expect($('svg').getAttribute('aria-label')).toMatch(/^Priority: /);
     expect($$('[data-test=priority-plate]')).toHaveLength(plates);
+    expect($$('[data-test=priority-plate-off]')).toHaveLength(3 - plates);
     expect($('svg').classList.contains('text-gray-600')).toBe(true);
     expect($('svg').classList.contains('dark:text-zinc-300')).toBe(true);
-    // The widest plate is the ground the others pile on.
-    expect($$('[data-test=priority-plate]')[0].getAttribute('width')).toBe('10');
+    // Every plate, lit or off, is as wide as the pile is tall: a square.
+    for (const plate of $$('rect')) expect(plate.getAttribute('width')).toBe('10');
   });
 
   it('turns urgent into a solid red triangle with "!" cut out, the one that pulls the eye', () => {

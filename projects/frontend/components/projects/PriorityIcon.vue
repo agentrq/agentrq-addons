@@ -4,8 +4,8 @@
   SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
-<!-- A priority as a pile: one plate for low, two for medium, three for high,
-     a thin ground line for none, and at urgent the pile turns into a solid
+<!-- A priority as a square pile of three plates: one lit for low, two for
+     medium, three for high, the rest faint; a thin ground line for none, and at urgent the pile turns into a solid
      red warning triangle with "!", the only one meant to pull the eye.
      "Priority: High" is its label and tooltip. -->
 <template>
