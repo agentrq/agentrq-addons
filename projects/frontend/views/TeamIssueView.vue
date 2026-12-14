@@ -174,7 +174,8 @@
           </section>
 
           <!-- Every task linked to it, the open one on top, then the newest:
-               everyone who worked on it, with their agent. -->
+               everyone who worked on it, with their agent, and the step each
+               took (build, review or fix) in a slot of its own. -->
           <section data-test="issue-working">
             <h2 :class="SECTION">Worked on by <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ tasks.length }}</span></h2>
             <ul class="-mx-2">
@@ -182,6 +183,7 @@
                 <router-link :to="link(`/workspaces/${t.workspace.workspaceId}/tasks/${t.taskId}`)" :title="t.title"
                              class="flex-1 min-w-0 flex items-center gap-2.5 h-9 px-2 rounded-md text-[13px] outline-none hover:bg-gray-100 dark:hover:bg-zinc-800/60 focus-visible:bg-gray-100 dark:focus-visible:bg-zinc-800/60">
                   <StatusIcon :status="t.status" />
+                  <span class="w-12 shrink-0 flex" data-test="issue-task-role"><span :class="COUNT_BADGE">{{ roleLabel(t.role) }}</span></span>
                   <span class="max-w-24 @min-[40rem]:max-w-none @min-[40rem]:w-[4.5rem] @min-[48rem]:w-24 shrink-0 flex items-center gap-1.5 min-w-0">
                     <OwnerAvatar :owner="t.owner" size="sm" title="" />
                     <span class="truncate text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ t.owner?.name }}</span>
@@ -277,11 +279,12 @@ import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import WorkOnIssueModal from '../components/projects/WorkOnIssueModal.vue';
 import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents } from '../composables/useProjects';
-import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
+import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, roleLabel, sortTasks } from '../composables/useIssues';
 import { isTypingTarget, useShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
 import { useEscapeKey } from '../../../agentrq/frontend/src/composables/useEscapeKey';
 import { useTeamMode } from '../../../agentrq/frontend/src/composables/useTeamMode';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { COUNT_BADGE } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import { ISSUE_STATUSES, PRIORITIES, TITLE_ACTIONS, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
 

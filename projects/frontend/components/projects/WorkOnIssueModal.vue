@@ -9,9 +9,11 @@
      who the assignee will be. Your workspaces on the project come first;
      picking one of your others shared with the team (tasks visible) adds it
      to the project, and the dialog says so before it happens. With one
-     workspace to offer, it is named, not asked. The task's title and body
-     start from the issue and can be changed; who runs it is the New Task
-     form's own choice. -->
+     workspace to offer, it is named, not asked. Your forks of each sit
+     under it: a fork works on its parent's share. The step picks the task's
+     role, build, review or fix, which opens its body, followed by the
+     instructions; the title and the issue's brief start from the issue and
+     can be changed; who runs it is the New Task form's own choice. -->
 <template>
   <ModalShell :show="show" title="Work on it in my workspace" as="form" large anchored data-test="work-modal" @close="emit('close')" @submit="submit">
     <template #icon>
@@ -36,18 +38,29 @@
         <LaunchTargetInput v-model="workspaceId" :items="items" :icon="WORKSPACE_ICON" :id-prefix="`${uid}-ws-opt`" :labelled-by="`${uid}-ws`"
                            list-label="Your workspaces" placeholder="Search your workspaces" data-test="work-workspace" />
         <p v-if="picked && !picked.mapped" :class="HELP" class="mt-1.5" data-test="work-adds">
-          <span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.name }}</span> isn't working on {{ projectName }} yet. Working on it here adds it, so its agent can reach this project's issues.
+          <template v-if="picked.fork"><span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.parentName }}</span> isn't working on {{ projectName }} yet. Working on it in its fork adds it, so its agents can reach this project's issues.</template>
+          <template v-else><span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.name }}</span> isn't working on {{ projectName }} yet. Working on it here adds it, so its agent can reach this project's issues.</template>
         </p>
       </div>
       <p v-else-if="picked" :class="HELP" data-test="work-single">
         In <span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.name }}</span><template v-if="picked.mapped">, your workspace on {{ projectName }}.</template><template v-else>, which this adds to {{ projectName }}.</template>
       </p>
 
+      <fieldset ref="stepField">
+        <legend :class="LABEL" class="mb-1.5">Step</legend>
+        <SegmentedControl v-model="role" :options="ISSUE_TASK_ROLES" aria-label="Step" />
+        <!-- What the task's body opens with, word for word. -->
+        <p :class="HELP" class="mt-1.5" data-test="work-role-line">{{ roleLine(role) }}</p>
+      </fieldset>
+
       <FormField label="Task title" required>
         <template #default="f"><input :id="f.id" v-model="title" type="text" maxlength="255" :class="fieldClass(false)" data-test="work-title" /></template>
       </FormField>
-      <FormField label="Instructions">
-        <template #default="f"><textarea :id="f.id" v-model="body" rows="6" :class="['resize-y min-h-28', fieldClass(false)]" data-test="work-body"></textarea></template>
+      <FormField label="Instructions" :error="tooLong ? 'At most 16 KiB of instructions.' : ''">
+        <template #default="f"><textarea :id="f.id" v-model="instructions" rows="3" :placeholder="INSTRUCTIONS_HINT[role]" :class="['resize-y min-h-16', fieldClass(tooLong)]" data-test="work-instructions"></textarea></template>
+      </FormField>
+      <FormField label="The issue's brief">
+        <template #default="f"><textarea :id="f.id" v-model="body" rows="5" :class="['resize-y min-h-24', fieldClass(false)]" data-test="work-body"></textarea></template>
       </FormField>
 
       <fieldset>
@@ -74,7 +87,7 @@
 </template>
 
 <script setup>
-import { computed, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import AgentPickerChip from '../../../../agentrq/frontend/src/components/AgentPickerChip.vue';
 import BlockedMark from './BlockedMark.vue';
 import FieldError from '../../../../agentrq/frontend/src/components/FieldError.vue';
@@ -87,7 +100,7 @@ import SegmentedControl from '../../../../agentrq/frontend/src/components/Segmen
 import * as api from '../../api';
 import { HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../../agentrq/frontend/src/utils/formStyles';
 import { WORKSPACE_ICON, teamSettings } from '../../../../agentrq/frontend/src/composables/useTeamMode';
-import { issueProblem, workBody, workChoices } from '../../composables/useIssues';
+import { ISSUE_TASK_ROLES, MAX_INSTRUCTIONS, issueProblem, roleLine, workBody, workChoices, workTitle } from '../../composables/useIssues';
 import { useTeamStore } from '../../../../agentrq/frontend/src/stores/teamStore';
 import { useWorkspaceStore } from '../../../../agentrq/frontend/src/stores/workspaceStore';
 import { waitsOnNote } from '../../utils/projects';
@@ -111,6 +124,12 @@ const uid = useId();
 const teams = useTeamStore();
 const workspaces = useWorkspaceStore();
 
+// What the instructions are for, a role each.
+const INSTRUCTIONS_HINT = {
+  build: 'Anything the issue leaves out (optional)',
+  review: 'What the review looks at, such as the pull request (optional)',
+  fix: 'What the review found, to fix (optional)',
+};
 const ASSIGNEES = [{ value: 'agent', label: 'Agent', test: 'work-agent' }, { value: 'human', label: 'Human', test: 'work-human' }];
 
 const loading = ref(false);
@@ -123,10 +142,14 @@ const body = ref('');
 const startBody = ref('');
 const assignee = ref('agent');
 const choice = ref(null);
+const role = ref('build');
+const instructions = ref('');
+const stepField = ref(null);
 
 const sharing = computed(() => teamSettings(props.teamId, 'workspaces'));
 const choices = computed(() => workChoices(teams.workspacesOf(props.teamId), props.me, props.projectWorkspaces));
-const items = computed(() => choices.value.map((w) => ({ id: w.id, name: w.name, note: w.mapped ? 'on this project' : 'adds it to the project' })));
+const items = computed(() => choices.value.map((w) => ({ id: w.id, name: w.name, label: w.label, fork: w.fork,
+  note: w.mapped ? 'on this project' : `adds ${w.fork ? w.parentName : 'it'} to the project` })));
 const picked = computed(() => choices.value.find((w) => w.id === workspaceId.value) || null);
 const workspace = computed(() => workspaces.getWorkspace(workspaceId.value) || null);
 // Nobody's: it becomes yours. Someone else's: it stays theirs. Yours: nothing to say.
@@ -136,16 +159,25 @@ const assigneeNote = computed(() => {
   return String(a.userId) === String(props.me) ? '' : `Assigned to ${a.name || 'someone else'}; that stays`;
 });
 const waitsOn = computed(() => waitsOnNote(props.blockedBy));
-const canSubmit = computed(() => !!picked.value && !!title.value.trim());
+const tooLong = computed(() => new TextEncoder().encode(instructions.value).length > MAX_INSTRUCTIONS);
+const canSubmit = computed(() => !!picked.value && !!title.value.trim() && !tooLong.value);
+
+// Where focus was when the dialog opened, to return it there on closing.
+let opener = null;
 
 watch(() => props.show, async (open) => {
-  if (!open) return;
+  if (!open) {
+    if (opener && opener.isConnected) opener.focus();
+    opener = null;
+    return;
+  }
+  opener = document.activeElement;
   error.value = '';
   assignee.value = 'agent';
   choice.value = null;
-  // A task's title is at most 255 characters, as an issue's is: the identifier
-  // in front of a long title is cut at the end.
-  title.value = [...`${props.issue.identifier} ${props.issue.title}`].slice(0, 255).join('');
+  role.value = 'build';
+  instructions.value = '';
+  title.value = workTitle(props.issue);
   loading.value = true;
   // Read again: a share made in another tab counts, and the agent picker reads your workspaces.
   const [origin] = await Promise.all([
@@ -157,7 +189,15 @@ watch(() => props.show, async (open) => {
   body.value = startBody.value;
   workspaceId.value = choices.value[0]?.id || '';
   loading.value = false;
+  // Focus starts on the step: the workspace's list would open on focus.
+  await nextTick();
+  stepField.value?.querySelector('input:checked').focus();
 }, { immediate: true });
+
+// The title follows the step until it is changed by hand.
+watch(role, (now, before) => {
+  if (title.value === workTitle(props.issue, before)) title.value = workTitle(props.issue, now);
+});
 
 // A share made meanwhile (another tab, a teammate) changes the list: a
 // workspace no longer offered gives way to the first one that is.
@@ -169,7 +209,8 @@ async function submit() {
   if (!canSubmit.value || busy.value) return;
   busy.value = true;
   error.value = '';
-  const fields = { workspaceId: workspaceId.value, assignee: assignee.value, title: title.value.trim() };
+  const fields = { workspaceId: workspaceId.value, assignee: assignee.value, title: title.value.trim(), role: role.value };
+  if (instructions.value.trim()) fields.instructions = instructions.value;
   if (body.value !== startBody.value) fields.body = body.value;
   if (assignee.value === 'agent' && choice.value) {
     Object.assign(fields, { chosenAgent: choice.value.agent, chosenModel: choice.value.model || '', chosenEffort: choice.value.effort || '' });

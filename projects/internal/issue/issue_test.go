@@ -527,7 +527,7 @@ func TestIssueWorkOnIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rq := f.tasks.got
-	wantBody := "ENG-1: Ship it\n\n" + origin + "/teams/" + monoflake.ID(1).String() + "/issues/ENG-1\n\nAll of it.\n"
+	wantBody := "Role: build. Do the work this issue describes.\n\nENG-1: Ship it\n\n" + origin + "/teams/" + monoflake.ID(1).String() + "/issues/ENG-1\n\nAll of it.\n"
 	want := addon.NewTask{UserID: bob, WorkspaceID: docs, Title: "Ship it", Body: wantBody, Assignee: "agent", BySupervisor: true,
 		AllowAllCommands: true, ClearContext: true, ChosenAgent: "claude", ChosenModel: "opus", ChosenEffort: "high"}
 	if rq != want || !f.tasks.stored {
@@ -598,7 +598,7 @@ func TestIssueWorkOnIt(t *testing.T) {
 	if _, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend, Title: "  ENG-1 Ship it  ", Body: &body}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.tasks.got; got.Title != "ENG-1 Ship it" || got.Body != body {
+	if got := f.tasks.got; got.Title != "ENG-1 Ship it" || got.Body != "Role: build. Do the work this issue describes.\n\n"+body {
 		t.Errorf("the task asked for %q %q", got.Title, got.Body)
 	}
 	cur, _ := f.c.GetIssue(f.ctx, ref(iss.ID))
@@ -622,6 +622,130 @@ func TestIssueWorkOnIt(t *testing.T) {
 	f.tasks.err = limit
 	if _, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend}); err != limit {
 		t.Errorf("AgentRQ refused the task: %v", err)
+	}
+}
+
+func TestIssueWorkOnItWithARole(t *testing.T) {
+	f := newFixture(t)
+	iss := f.create(t, "Ship it", func(fl *projectentity.IssueFields) { fl.Description = ptr("All of it.") }).Issue
+	rest := "ENG-1: Ship it\n\n" + origin + "/teams/" + monoflake.ID(1).String() + "/issues/ENG-1\n\nAll of it.\n"
+	done := func(taskID int64) {
+		t.Helper()
+		if err := f.db.Model(&coremodel.Task{}).Where("id = ?", taskID).Update("status", "completed").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The build, as an old caller starts it: no role is a build.
+	build, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done(build.Task.ID)
+	// A review on the same issue: its line, its instructions, then the issue.
+	review, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend, Role: "review",
+		Instructions: "  Check the **login** redirect.\n  "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Role: review. Review the work already done on this issue, its pull request and the tasks before this one; don't redo it.\n\n" +
+		"Check the **login** redirect.\n\n" + rest
+	if f.tasks.got.Body != want {
+		t.Errorf("the review's body: %q\nwant %q", f.tasks.got.Body, want)
+	}
+	done(review.Task.ID)
+	// A fix, with a body of the caller's own: it replaces only the issue's part.
+	mine := "Only the login page."
+	if _, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend, Role: "fix", Body: &mine}); err != nil {
+		t.Fatal(err)
+	}
+	if f.tasks.got.Body != "Role: fix. Fix what the review of this issue found.\n\n"+mine {
+		t.Errorf("the fix's body: %q", f.tasks.got.Body)
+	}
+	// Each is listed with its role, the last first.
+	d, err := f.c.GetIssue(f.ctx, ref(iss.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roles []string
+	for _, task := range d.Tasks {
+		roles = append(roles, string(task.Role))
+	}
+	if strings.Join(roles, ",") != "fix,review,build" {
+		t.Errorf("the tasks' roles: %v", roles)
+	}
+	// Refused before anything starts: an unknown role, instructions over 16 KiB.
+	f.tasks.got = addon.NewTask{}
+	for name, rq := range map[string]projectentity.WorkOnIssueRequest{
+		"a role":       {Role: "deploy"},
+		"instructions": {Instructions: strings.Repeat("x", MaxInstructions+1)},
+	} {
+		rq.Ref, rq.WorkspaceID = ref(iss.ID), backend
+		if _, err := f.c.WorkOnIssue(f.ctx, rq); !teamErr(err, projectentity.TeamInvalid, "") || f.tasks.got.UserID != 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestIssueWorkOnItInAFork(t *testing.T) {
+	f := newFixture(t)
+	iss := f.create(t, "Ship it", nil).Issue
+	// Bob's fork of docs, shared with its tasks visible, counts as docs.
+	for _, row := range []any{
+		&coremodel.Workspace{ID: 201, UserID: bob, Name: "docs-fork001", ForkOfID: docs},
+		&coremodel.Workspace{ID: 300, UserID: alice, Name: "notes"},
+		&coremodel.Workspace{ID: 301, UserID: alice, Name: "notes-fork001", ForkOfID: 300},
+	} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: projectentity.IssueRef{UserID: bob, TeamID: 1, IssueID: iss.ID}, WorkspaceID: 201})
+	if err != nil || res.MappedWorkspace != docs || res.Task.WorkspaceID != 201 {
+		t.Fatalf("in Bob's fork: %+v, %v", res, err)
+	}
+	// Alice's fork follows notes, which is not shared: the refusal names it.
+	_, err = f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: 301})
+	if !teamErr(err, projectentity.TeamInvalid, "notes-fork001 follows notes, which is not shared with the team with its tasks visible: share notes before working on an issue in its fork") {
+		t.Errorf("a fork of an unshared parent: %v", err)
+	}
+	// Not a fork: the usual refusal.
+	_, err = f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: 300})
+	if !teamErr(err, projectentity.TeamInvalid, "share the workspace with the team") {
+		t.Errorf("an unshared workspace: %v", err)
+	}
+}
+
+func TestIssueParentByIdentifier(t *testing.T) {
+	f := newFixture(t)
+	p := f.create(t, "Parent", nil).Issue
+	sub := f.create(t, "Child", func(fl *projectentity.IssueFields) { fl.Parent = &projectentity.IssueRef{Key: "eng", Number: 1} }).Issue
+	if sub.ParentID != p.ID {
+		t.Errorf("created under ENG-1: %+v", sub)
+	}
+	other := f.create(t, "Other", nil).Issue
+	up, err := f.c.UpdateIssue(f.ctx, projectentity.UpdateIssueRequest{UserID: alice, TeamID: 1, IssueID: other.ID, Version: other.Version,
+		Fields: projectentity.IssueFields{Parent: &projectentity.IssueRef{Key: "ENG", Number: 1}}})
+	if err != nil || up.ParentID != p.ID {
+		t.Errorf("moved under ENG-1: %+v, %v", up, err)
+	}
+	page, err := f.c.SearchIssues(f.ctx, projectentity.SearchIssuesRequest{UserID: alice, TeamID: 1, Parent: &projectentity.IssueRef{Key: "ENG", Number: 1}})
+	if err != nil || len(page.Issues) != 2 {
+		t.Errorf("the sub-issues of ENG-1: %+v, %v", page.Issues, err)
+	}
+	// No such issue, or another team's key: refused, naming it.
+	for _, r := range []projectentity.IssueRef{{Key: "ENG", Number: 99}, {Key: "OPS", Number: 1}} {
+		_, err := f.c.CreateIssue(f.ctx, projectentity.CreateIssueRequest{UserID: alice, TeamID: 1,
+			Fields: projectentity.IssueFields{Title: ptr("x"), ProjectID: ptr(project), Parent: &r}})
+		if !teamErr(err, projectentity.TeamInvalid, "this team has no issue "+r.Key+"-") {
+			t.Errorf("a parent %+v: %v", r, err)
+		}
+		if _, err := f.c.UpdateIssue(f.ctx, projectentity.UpdateIssueRequest{UserID: alice, TeamID: 1, IssueID: other.ID, Version: up.Version,
+			Fields: projectentity.IssueFields{Parent: &r}}); !teamErr(err, projectentity.TeamInvalid, "this team has no issue") {
+			t.Errorf("an update to parent %+v: %v", r, err)
+		}
+		if _, err := f.c.SearchIssues(f.ctx, projectentity.SearchIssuesRequest{UserID: alice, TeamID: 1, Parent: &r}); !teamErr(err, projectentity.TeamInvalid, "this team has no issue") {
+			t.Errorf("a search under %+v: %v", r, err)
+		}
 	}
 }
 
