@@ -177,10 +177,10 @@ test('a project made by one member shows to the other as it is made, and the cap
   await expect(ada.getByTestId('project-group-ongoing').getByTestId('project-row')).toHaveCount(2)
   await expect(ada.getByTestId('project-row').filter({ hasText: 'Desktop 1.0' }).getByTestId('project-target')).toHaveClass(/text-red-600/)
   await shots(ada, 'projects')
-  // Measured, not eyeballed: the toolbar's controls 38px, the page's button
+  // Measured, not eyeballed: the toolbar's controls and the page's button
   // 32px, every row as tall as the next.
-  expect(await tall(ada.getByTestId('project-filters').getByRole('radiogroup'))).toBe(38)
-  expect(await tall(ada.getByTestId('project-search'))).toBe(38)
+  expect(await tall(ada.getByTestId('project-filters').getByRole('radiogroup'))).toBe(32)
+  expect(await tall(ada.getByTestId('project-search'))).toBe(32)
   expect(await tall(ada.getByTestId('new-project'))).toBe(32)
   const rowHeights = new Set(await Promise.all((await ada.getByTestId('project-row').all()).map(tall)))
   expect(rowHeights.size).toBe(1)

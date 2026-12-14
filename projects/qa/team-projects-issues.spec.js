@@ -125,9 +125,9 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   }
   await expect(ada.getByTestId('issue-row')).toHaveCount(7)
 
-  // The toolbar: every control 38px; Mine narrows to Ada's; / searches by
+  // The toolbar: every control 32px; Mine narrows to Ada's; / searches by
   // identifier; ↓ and Enter open the row.
-  for (const t of ['filter-who', 'filter-priority', 'filter-milestone', 'issue-search', 'new-issue']) expect(await tall(ada.getByTestId(t)), t).toBe(38)
+  for (const t of ['filter-who', 'filter-priority', 'filter-milestone', 'issue-search', 'new-issue']) expect(await tall(ada.getByTestId(t)), t).toBe(32)
   await shots(ada, 'issues-list')
   await ada.getByTestId('filter-who').click()
   await ada.getByRole('option', { name: 'Mine' }).click()

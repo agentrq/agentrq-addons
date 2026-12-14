@@ -42,12 +42,12 @@
     <template v-else>
       <!-- The filters: which projects, and a name. -->
       <div class="px-4 mb-4 flex items-center gap-2 min-w-0" data-test="project-filters">
-        <!-- 38px, as tall as the search beside it. -->
-        <SegmentedControl v-model="filter" :options="PROJECT_FILTERS" aria-label="Which projects" class="!py-[3.5px] shrink-0" />
+        <!-- 32px, as tall as the search beside it and New project. -->
+        <SegmentedControl v-model="filter" :options="PROJECT_FILTERS" aria-label="Which projects" class="!h-8 !py-[3px] [&_label]:!py-0 shrink-0" />
         <label class="relative ml-auto w-36 @min-[48rem]:w-56 min-w-0">
           <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 dark:text-zinc-500 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
           <input ref="search" v-model="q" type="search" placeholder="Search" aria-label="Search projects" aria-keyshortcuts="/" data-test="project-search"
-                 class="w-full h-9.5 pl-8 pr-2 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 text-xs text-gray-800 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-600"
+                 class="w-full h-8 pl-8 pr-2 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 text-xs text-gray-800 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-600"
                  @keydown="onSearchKey" />
         </label>
       </div>
