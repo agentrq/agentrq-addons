@@ -59,7 +59,9 @@ func TestItRegisters(t *testing.T) {
 		t.Errorf("telemetry = %+v", got.Telemetry)
 	}
 	var def map[string]any
-	if err := yaml.Unmarshal(got.Defaults, &def); err != nil || def["enabled"] != false {
+	// Off unless the environment says on, as Projects': the database wins
+	// after the first start, so only an admin turns it on then.
+	if err := yaml.Unmarshal(got.Defaults, &def); err != nil || def["enabled"] != "${AGENTRQ_WEBHOOKS_ENABLED:false}" {
 		t.Errorf("defaults = %v, %v", def, err)
 	}
 }
@@ -138,6 +140,11 @@ func TestBuild(t *testing.T) {
 	}
 	if parts.Routes == nil || parts.Start == nil || parts.Stop == nil {
 		t.Fatalf("parts = %+v", parts)
+	}
+	// The webhook tool is the supervisor's alone.
+	if len(parts.WorkspaceTools) != 0 || len(parts.SupervisorTools) != 1 || parts.SupervisorTools[0].Name != "webhook" ||
+		parts.SupervisorInstructions == "" {
+		t.Errorf("tools = %+v, %+v, %q", parts.WorkspaceTools, parts.SupervisorTools, parts.SupervisorInstructions)
 	}
 	for _, dir := range []string{"queue", "held"} {
 		if fi, err := os.Stat(filepath.Join(h.DataDir, dir)); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {

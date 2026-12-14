@@ -8,7 +8,7 @@ Webhooks are an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0]
 
 ## Turning webhooks on
 
-A server built with this repository's add-ons (its `agentrq-pro` image, or a build after `scripts/link.sh`) lists **Webhook** under **Add-ons** on the admin config page. Turn on **Enabled** and restart the server.
+A server built with this repository's add-ons (its `agentrq-pro` image, or a build after `scripts/link.sh`) lists **Webhook** under **Add-ons** on the admin config page. Turn on **Enabled** and restart the server, or set `AGENTRQ_WEBHOOKS_ENABLED=true` before the block is first created.
 
 ### License key
 
@@ -67,6 +67,10 @@ If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook 
 ## The delivery log
 
 A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. A delivery whose webhook was turned off before its turn is *skipped*: it was never sent. AgentRQ doesn't store payloads or your endpoint's responses. A payload is kept only until its last attempt, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
+
+## Agents
+
+Your **supervisor** manages a workspace's webhooks through its `webhook` tool, naming the workspace: it lists the events a webhook may be sent, and lists, adds, changes, tests and deletes webhooks, and reads their delivery log. Adding one runs the same endpoint check as the page, and its answer carries the signing secret, once; after that only the page shows it. A workspace's own agents have no such tool: they never change where their workspace's events go.
 
 ## Events
 

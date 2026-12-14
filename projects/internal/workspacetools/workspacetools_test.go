@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -932,5 +934,41 @@ func TestWorkspaceProjects_TheToolsSayWhenToUseThem(t *testing.T) {
 		if len(d) >= 2048 {
 			t.Errorf("a description is %d bytes, over 2 KB: %q", len(d), d)
 		}
+	}
+}
+
+// The workspace skill's copies in the pinned agentrq: its plugins' and the
+// server's own.
+var workspaceSkills = []string{
+	"plugins/claude/agentrq-workspace/skills/agentrq-workspace",
+	"plugins/cursor/agentrq-workspace/skills/agentrq-workspace",
+	"backend/internal/controller/mcp/skills/agentrq",
+}
+
+// The plugins agentrq publishes teach agents these tools from a copy of
+// their references, under references/pro/, which must stay the tools' own
+// word for word. Before the pinned agentrq has any copy, there is nothing to
+// hold.
+func TestPluginsCopyTheReferences(t *testing.T) {
+	refs := map[string]string{"project.md": projectReference, "issue.md": issueReference}
+	var found, want int
+	for _, dir := range workspaceSkills {
+		for name, ref := range refs {
+			want++
+			b, err := os.ReadFile(filepath.Join("../../../agentrq", dir, "references/pro", name))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			found++
+			if err != nil || string(b) != ref {
+				t.Errorf("%s/references/pro/%s is not the tool's reference (%v): copy projects/internal/workspacetools/references/%s there", dir, name, err, name)
+			}
+		}
+	}
+	if found == 0 {
+		t.Skip("the pinned agentrq's plugins have no copy of the references yet")
+	}
+	if found != want {
+		t.Errorf("%d of the %d references are copied into the workspace skills", found, want)
 	}
 }
