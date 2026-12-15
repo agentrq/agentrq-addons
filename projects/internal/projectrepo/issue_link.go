@@ -29,7 +29,7 @@ const CapIssueLinks = "issueLinks"
 // IssueLinkRow is an issue's link with who added it, the agent and the team
 // workspace that wrote it, and the title of the task it was found in while
 // that task still works on the issue. A Pano doc's title is the doc's now,
-// and so is a linked task's while the team may read its tasks.
+// and a linked task's is the task's (taskTitled).
 type IssueLinkRow struct {
 	projectmodel.IssueLink
 	AdderName     string
@@ -37,7 +37,22 @@ type IssueLinkRow struct {
 	AgentName     string
 	WorkspaceName string
 	FromTaskTitle string
+	// TaskTitle is a linked task's title while the team may read its
+	// tasks, '' otherwise.
+	TaskTitle string
 }
+
+// taskTitled is a link's title: the linked task's, taskTitle, when the
+// link was given none and so stores the task's id, or nothing; the stored
+// one otherwise, as whoever named it chose it.
+func taskTitled(title, taskTitle string, taskID int64) string {
+	if taskTitle != "" && (title == "" || title == monoflake.ID(taskID).String()) {
+		return taskTitle
+	}
+	return title
+}
+
+func (l *IssueLinkRow) titled() { l.Title = taskTitled(l.Title, l.TaskTitle, l.TargetID) }
 
 // IssueLinkCopy is what a task working on an issue gives it from a message
 // or its body: the links found there, each with its kind, provider, URL or
@@ -60,16 +75,16 @@ const issueLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_issue_lin
 	"lts.workspace_id = CASE WHEN ltw.fork_of_id <> 0 THEN ltw.fork_of_id ELSE ltw.id END " +
 	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
 
-// linkTaskTitle is a linked task's title, when issueLinkTask found
-// it readable; NULL otherwise.
-const linkTaskTitle = "CASE WHEN ltsw.id IS NOT NULL THEN NULLIF(lt.title, '') END"
+// linkTaskTitle selects task_title: a linked task's title, when
+// issueLinkTask found it readable; ” otherwise.
+const linkTaskTitle = "COALESCE(CASE WHEN ltsw.id IS NOT NULL THEN lt.title END, '') AS task_title"
 
 // issueLinkRows selects an issue's links as the page shows them: not removed,
 // and no Pano doc that is gone or expired at now.
 func issueLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 	return tx.Model(&projectmodel.IssueLink{}).
 		Select("addon_projects_issue_links.id, addon_projects_issue_links.team_id, addon_projects_issue_links.issue_id, addon_projects_issue_links.kind, addon_projects_issue_links.provider, "+
-			"addon_projects_issue_links.url, addon_projects_issue_links.target_id, addon_projects_issue_links.key_hash, COALESCE(pano_docs.title, "+linkTaskTitle+", addon_projects_issue_links.title) AS title, "+
+			"addon_projects_issue_links.url, addon_projects_issue_links.target_id, addon_projects_issue_links.key_hash, COALESCE(pano_docs.title, addon_projects_issue_links.title) AS title, "+linkTaskTitle+", "+
 			"addon_projects_issue_links.source, addon_projects_issue_links.from_task_id, addon_projects_issue_links.added_by_user_id, addon_projects_issue_links.by_workspace_id, "+
 			"addon_projects_issue_links.agent_id, addon_projects_issue_links.removed_at, addon_projects_issue_links.created_at, "+
 			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture, "+
@@ -94,6 +109,9 @@ func (r *repository) ListIssueLinks(ctx context.Context, issueID int64, now time
 	rows := []IssueLinkRow{}
 	err := issueLinkRows(r.conn(ctx), now).Where("addon_projects_issue_links.issue_id = ?", issueID).
 		Order("addon_projects_issue_links.created_at ASC, addon_projects_issue_links.id ASC").Scan(&rows).Error
+	for i := range rows {
+		rows[i].titled()
+	}
 	return rows, err
 }
 
@@ -283,6 +301,7 @@ func (r *repository) AddIssueLink(ctx context.Context, l projectmodel.IssueLink,
 			return err
 		}
 		out, err = coredb.First[IssueLinkRow](issueLinkRows(tx, now).Where("addon_projects_issue_links.id = ?", l.ID))
+		out.titled()
 		return err
 	})
 	if err != nil {

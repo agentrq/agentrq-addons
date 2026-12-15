@@ -542,8 +542,8 @@ func sorted(titles []string) string {
 	return strings.Join(s, ",")
 }
 
-// A task's link shows the task's title while the team may read its tasks,
-// and the title it was stored with otherwise.
+// A task's link given no title shows the task's title while the team may
+// read its tasks, and the title it was stored with otherwise.
 func TestIssueLinksShowTheirTasksTitles(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		iss := g.issue(t, g.p.ID, "Tasks", nil)
@@ -562,13 +562,23 @@ func TestIssueLinksShowTheirTasksTitles(t *testing.T) {
 		if got := sorted(g.shown(t, iss.ID)); got != sorted(want) {
 			t.Errorf("after a rename and a delete: shown %v, want %v", got, sorted(want))
 		}
-		// A link added by hand shows it as it is added.
+		// Added by hand, it shows it as it is added, with no title or its
+		// id; a title given stays.
 		other := g.issue(t, g.p.ID, "By hand", nil)
-		l := links["shared"]
-		l.ID, l.IssueID, l.TeamID = testIDs(), other.ID, 1
-		row, _, err := g.r.AddIssueLink(context.Background(), l, 0, coremodel.PanoDocShare{}, coremodel.TeamManagementActivity{}, teamT0)
-		if err != nil || row.Title != "renamed" {
-			t.Errorf("added by hand: %q, %v", row.Title, err)
+		for i, tc := range []struct{ title, want string }{
+			{monoflake.ID(links["shared"].TargetID).String(), "renamed"},
+			{"", "renamed"},
+			{"Spike task", "Spike task"},
+		} {
+			l := links["shared"]
+			l.ID, l.IssueID, l.TeamID, l.KeyHash, l.Title = testIDs(), other.ID, 1, int64(i+1), tc.title
+			row, _, err := g.r.AddIssueLink(context.Background(), l, 0, coremodel.PanoDocShare{}, coremodel.TeamManagementActivity{}, teamT0)
+			if err != nil || row.Title != tc.want {
+				t.Errorf("added by hand as %q: %q, %v; want %q", tc.title, row.Title, err, tc.want)
+			}
+		}
+		if got := sorted(g.shown(t, other.ID)); got != "Spike task,renamed,renamed" {
+			t.Errorf("by hand, shown %v", got)
 		}
 	})
 }

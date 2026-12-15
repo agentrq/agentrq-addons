@@ -70,7 +70,11 @@ type ProjectLinkRow struct {
 	projectmodel.ProjectLink
 	AdderName    string
 	AdderPicture string
+	// TaskTitle is as on IssueLinkRow.
+	TaskTitle string
 }
+
+func (l *ProjectLinkRow) titled() { l.Title = taskTitled(l.Title, l.TaskTitle, l.TargetID) }
 
 // ProjectWorkspaceRow is a workspace working on a project, with its name,
 // the team workspace it shows in and its owner.
@@ -608,13 +612,13 @@ const projectLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_project
 	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
 
 // projectLinkRows selects a project's links with who added them, a Pano
-// doc's title as the doc has it now, a task's as the task has it while the
-// team may read its tasks, and no doc that is gone or expired.
+// doc's title as the doc has it now, a linked task's title for taskTitled,
+// and no doc that is gone or expired.
 func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectLink{}).
 		Select("addon_projects_project_links.id, addon_projects_project_links.team_id, addon_projects_project_links.project_id, addon_projects_project_links.kind, addon_projects_project_links.provider, "+
 			"addon_projects_project_links.url, addon_projects_project_links.target_id, addon_projects_project_links.key_hash, "+
-			"COALESCE(pano_docs.title, "+linkTaskTitle+", addon_projects_project_links.title) AS title, addon_projects_project_links.user_id, addon_projects_project_links.by_workspace_id, "+
+			"COALESCE(pano_docs.title, addon_projects_project_links.title) AS title, "+linkTaskTitle+", addon_projects_project_links.user_id, addon_projects_project_links.by_workspace_id, "+
 			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at, "+
 			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_project_links.target_id AND addon_projects_project_links.kind = ?", projectmodel.LinkKindPano).
@@ -708,6 +712,7 @@ func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectL
 			return err
 		}
 		out, err = coredb.First[ProjectLinkRow](projectLinkRows(tx, now).Where("addon_projects_project_links.id = ?", l.ID))
+		out.titled()
 		return err
 	})
 	if err != nil {
@@ -722,6 +727,9 @@ func (r *repository) ListProjectLinks(ctx context.Context, projectID int64, now 
 	rows := []ProjectLinkRow{}
 	err := projectLinkRows(r.conn(ctx), now).Where("addon_projects_project_links.project_id = ?", projectID).
 		Order("addon_projects_project_links.sort_order ASC, addon_projects_project_links.id ASC").Scan(&rows).Error
+	for i := range rows {
+		rows[i].titled()
+	}
 	return rows, err
 }
 
