@@ -815,6 +815,12 @@ func (c *controller) linkModel(req projectentity.AddProjectLinkRequest) (project
 			if l.Title == "" {
 				l.Title = cut(found.Label, maxTitle)
 			}
+			// A task's link names it, so the list shows its title.
+			if found.Kind == linkclass.KindTask {
+				if id := monoflake.IDFromBase62(found.ID).Int64(); id > 0 {
+					l.TargetID = id
+				}
+			}
 			return l, nil
 		}
 		// A link to one of this server's Pano docs links the doc.

@@ -600,16 +600,25 @@ func (r *repository) DeleteProjectMilestone(ctx context.Context, ch ProjectChang
 
 // ── Links ────────────────────────────────────────────────────────────────────
 
+// projectLinkTask is issueLinkTask for a project's link.
+const projectLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_project_links.target_id AND addon_projects_project_links.target_id <> 0 AND addon_projects_project_links.kind = ? " +
+	"LEFT JOIN workspaces AS ltw ON ltw.id = lt.workspace_id AND ltw.archived_at IS NULL " +
+	"LEFT JOIN workspace_shares AS lts ON lts.team_id = addon_projects_project_links.team_id AND lts.hide_tasks = ? AND " +
+	"lts.workspace_id = CASE WHEN ltw.fork_of_id <> 0 THEN ltw.fork_of_id ELSE ltw.id END " +
+	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
+
 // projectLinkRows selects a project's links with who added them, a Pano
-// doc's title as the doc has it now, and no doc that is gone or expired.
+// doc's title as the doc has it now, a task's as the task has it while the
+// team may read its tasks, and no doc that is gone or expired.
 func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectLink{}).
 		Select("addon_projects_project_links.id, addon_projects_project_links.team_id, addon_projects_project_links.project_id, addon_projects_project_links.kind, addon_projects_project_links.provider, "+
 			"addon_projects_project_links.url, addon_projects_project_links.target_id, addon_projects_project_links.key_hash, "+
-			"COALESCE(pano_docs.title, addon_projects_project_links.title) AS title, addon_projects_project_links.user_id, addon_projects_project_links.by_workspace_id, "+
+			"COALESCE(pano_docs.title, "+linkTaskTitle+", addon_projects_project_links.title) AS title, addon_projects_project_links.user_id, addon_projects_project_links.by_workspace_id, "+
 			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at, "+
 			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_project_links.target_id AND addon_projects_project_links.kind = ?", projectmodel.LinkKindPano).
+		Joins(projectLinkTask, projectmodel.LinkKindTask, false).
 		Joins("LEFT JOIN users ON users.id = addon_projects_project_links.user_id").
 		Where("(addon_projects_project_links.kind <> ? OR pano_docs.expires_at > ?)", projectmodel.LinkKindPano, now)
 }

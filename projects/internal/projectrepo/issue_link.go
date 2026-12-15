@@ -28,7 +28,8 @@ const CapIssueLinks = "issueLinks"
 
 // IssueLinkRow is an issue's link with who added it, the agent and the team
 // workspace that wrote it, and the title of the task it was found in while
-// that task still works on the issue. A Pano doc's title is the doc's now.
+// that task still works on the issue. A Pano doc's title is the doc's now,
+// and so is a linked task's while the team may read its tasks.
 type IssueLinkRow struct {
 	projectmodel.IssueLink
 	AdderName     string
@@ -49,18 +50,33 @@ type IssueLinkCopy struct {
 	At      time.Time
 }
 
+// issueLinkTask joins a task link's task, lt, with lts, its workspace's
+// share with the link's team while the team may read its tasks (a fork's
+// by its parent's), as core's CanReadTasksInTeam reads it. Its arguments
+// are LinkKindTask and false.
+const issueLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_issue_links.target_id AND addon_projects_issue_links.target_id <> 0 AND addon_projects_issue_links.kind = ? " +
+	"LEFT JOIN workspaces AS ltw ON ltw.id = lt.workspace_id AND ltw.archived_at IS NULL " +
+	"LEFT JOIN workspace_shares AS lts ON lts.team_id = addon_projects_issue_links.team_id AND lts.hide_tasks = ? AND " +
+	"lts.workspace_id = CASE WHEN ltw.fork_of_id <> 0 THEN ltw.fork_of_id ELSE ltw.id END " +
+	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
+
+// linkTaskTitle is a linked task's title, when issueLinkTask found
+// it readable; NULL otherwise.
+const linkTaskTitle = "CASE WHEN ltsw.id IS NOT NULL THEN NULLIF(lt.title, '') END"
+
 // issueLinkRows selects an issue's links as the page shows them: not removed,
 // and no Pano doc that is gone or expired at now.
 func issueLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 	return tx.Model(&projectmodel.IssueLink{}).
 		Select("addon_projects_issue_links.id, addon_projects_issue_links.team_id, addon_projects_issue_links.issue_id, addon_projects_issue_links.kind, addon_projects_issue_links.provider, "+
-			"addon_projects_issue_links.url, addon_projects_issue_links.target_id, addon_projects_issue_links.key_hash, COALESCE(pano_docs.title, addon_projects_issue_links.title) AS title, "+
+			"addon_projects_issue_links.url, addon_projects_issue_links.target_id, addon_projects_issue_links.key_hash, COALESCE(pano_docs.title, "+linkTaskTitle+", addon_projects_issue_links.title) AS title, "+
 			"addon_projects_issue_links.source, addon_projects_issue_links.from_task_id, addon_projects_issue_links.added_by_user_id, addon_projects_issue_links.by_workspace_id, "+
 			"addon_projects_issue_links.agent_id, addon_projects_issue_links.removed_at, addon_projects_issue_links.created_at, "+
 			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture, "+
 			"COALESCE(agents.name, '') AS agent_name, COALESCE(btw.name, '') AS workspace_name, "+
 			"COALESCE(ft.title, '') AS from_task_title").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_issue_links.target_id AND addon_projects_issue_links.kind = ?", projectmodel.LinkKindPano).
+		Joins(issueLinkTask, projectmodel.LinkKindTask, false).
 		Joins("LEFT JOIN users ON users.id = addon_projects_issue_links.added_by_user_id").
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issue_links.agent_id AND addon_projects_issue_links.agent_id <> 0").
 		Joins("LEFT JOIN workspaces AS bw ON bw.id = addon_projects_issue_links.by_workspace_id AND addon_projects_issue_links.by_workspace_id <> 0").
