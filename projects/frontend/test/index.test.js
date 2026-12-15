@@ -13,7 +13,7 @@ import projects from '../index.js'
 import * as projectApi from '../projectApi'
 import { adminConfig } from '../adminConfig'
 import { TIMELINE } from '../utils/projectGlyphs'
-import { ISSUE_LINK_PATH } from '../utils/projects'
+import { ISSUE_LINK_PATH, PROJECT_LINK_PATH } from '../utils/projects'
 import { classifyLink, taskLinks } from '../../../agentrq/frontend/src/composables/useTaskLinks'
 import { findTriggerProject, loadTriggerTeams } from '../composables/useTriggerProjects'
 import ProjectIcon from '../components/projects/ProjectIcon.vue'
@@ -78,15 +78,26 @@ describe('the projects add-on', () => {
 
   it('lists a link to an issue\'s page with a task\'s issues, by its team and identifier', () => {
     const origin = 'https://app.agentrq.com'
-    expect(projects.linkPaths).toEqual([ISSUE_LINK_PATH])
+    expect(projects.linkPaths).toEqual([ISSUE_LINK_PATH, PROJECT_LINK_PATH])
     expect(classifyLink({ href: `${origin}/teams/tm1/issues/ENG-42/`, text: 'Crash on save' }, origin, projects.linkPaths))
-      .toEqual({ kind: 'issue', key: 'tm1/ENG-42', to: '/teams/tm1/issues/ENG-42/', label: 'Crash on save' })
+      .toEqual({ kind: 'issue', key: 'tm1/ENG-42', to: '/teams/tm1/issues/ENG-42/', label: 'Crash on save', mark: 'agentrq', code: 'ENG-42', name: 'Crash on save' })
     expect(classifyLink({ href: '/teams/tm1/issues/ENG-42' }, origin, projects.linkPaths).label).toBe('ENG-42')
     // Not an identifier, or not under a team: a page like any other.
     expect(['/teams/tm1/issues/eng-42', '/teams/tm1/issues/EN-42', '/issues/ENG-42'].map((href) => classifyLink({ href }, origin, projects.linkPaths).kind))
       .toEqual(['external', 'external', 'external'])
     const { groups } = taskLinks({ body: `https://github.com/a/back/issues/2 and [Crash](${origin}/teams/tm1/issues/ENG-42)` }, { origin, linkPaths: projects.linkPaths })
     expect(groups.map((g) => [g.kind, g.links.map((l) => l.label)])).toEqual([['issue', ['back#2', 'Crash']]])
+  })
+
+  it('lists a link to a project\'s page with a task\'s projects', () => {
+    const origin = 'https://app.agentrq.com'
+    // Drawn with the app's mark and its name, as its id means nothing to a reader.
+    expect(classifyLink({ href: '/teams/tm1/projects/0kP3aRt7Qwz', text: 'Website' }, origin, projects.linkPaths))
+      .toEqual({ kind: 'project', key: 'tm1/0kP3aRt7Qwz', to: '/teams/tm1/projects/0kP3aRt7Qwz', label: 'Website', mark: 'agentrq', code: '', name: 'Website' })
+  })
+
+  it('links bare issue keys and project ids', () => {
+    expect(projects.textLinks.map((l) => l.pattern.source)).toEqual(['[A-Z]{3}-\\d+', '[0-9A-Za-z]{11}'])
   })
 
   it('adds its tools to the app\'s WebMCP catalog', () => {

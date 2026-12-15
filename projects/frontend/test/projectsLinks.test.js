@@ -66,7 +66,7 @@ describe('groupLinks', () => {
       ['external', 'External', ['a', 'c']],
     ]);
     expect(groupLinks([])).toEqual({ total: 0, groups: [] });
-    expect(Object.keys(LINK_MARKS)).toEqual(['github', 'gitlab']);
+    expect(Object.keys(LINK_MARKS)).toEqual(['github', 'gitlab', 'agentrq']);
   });
 });
 
@@ -139,6 +139,11 @@ describe('LinkGroups', () => {
     await settle();
     expect($$('h3').map((e) => e.textContent)).toEqual(['Issues', 'Pano', 'Tasks', 'External']);
     expect(JSON.parse($('[data-test=links-issue] [data-test=link-target]').getAttribute('data-to')).path).toBe('/teams/tm1/issues/PLT-4');
+    // An issue of a team: the app's mark, its key, then its title.
+    const issue = $('[data-test=links-issue] [data-test=link-row]');
+    expect(issue.querySelector('[data-test=link-mark-agentrq] path').getAttribute('d')).toBe(LINK_MARKS.agentrq);
+    expect(issue.querySelector('[data-test=link-code]').textContent).toBe('PLT-4');
+    expect(issue.querySelector('[data-test=link-title]').textContent).toBe('Login fails');
     expect(JSON.parse($('[data-test=links-pano] [data-test=link-target]').getAttribute('data-to')).path).toBe('/teams/tm1/pano/d7');
     expect(JSON.parse($('[data-test=links-task] [data-test=link-target]').getAttribute('data-to')).path).toBe('/teams/tm1/workspaces/w1/tasks/t3');
   });

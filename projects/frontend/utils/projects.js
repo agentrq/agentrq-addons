@@ -23,8 +23,13 @@ export const PROJECT_STATUSES = [
 export const ISSUE_STATUSES = PROJECT_STATUSES.filter((s) => s.value !== 'archived');
 
 // An issue's page, by its identifier (`/teams/<id>/issues/ENG-42`; a key is 3
-// capital letters), as a task's Links panel lists it: with the other issues.
-export const ISSUE_LINK_PATH = { kind: 'issue', pattern: /^\/teams\/([^/]+)\/issues\/([A-Z]{3}-\d+)\/?$/ };
+// capital letters), as a task's Links panel lists it: with the other issues,
+// drawn with the app's mark, then the identifier.
+export const ISSUE_LINK_PATH = { kind: 'issue', pattern: /^\/teams\/([^/]+)\/issues\/([A-Z]{3}-\d+)\/?$/, mark: 'agentrq' };
+
+// A project's page (`/teams/<id>/projects/<id>`), listed with a task's
+// projects: the app's mark, then its name.
+export const PROJECT_LINK_PATH = { kind: 'project', pattern: /^\/teams\/([^/]+)\/projects\/([0-9A-Za-z]+)\/?$/, mark: 'agentrq' };
 
 // The priority scale, most pressing first.
 export const PRIORITIES = [
