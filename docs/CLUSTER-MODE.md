@@ -65,6 +65,12 @@ AGENTRQ_SSL_ENABLED=false
 
 ## Requirements
 
+The env vars for trusted proxies, the stores, S3 and SSL count only on a new
+server's first start. On a server that has started before, set these on
+/admin/config instead: Network and SSL under Security, S3 and Artifacts
+under Storage, Skills, Pano and Hooks under Features. See
+[Set on /admin/config too](#set-on-adminconfig-too).
+
 - **Postgres**, 14 or later: `AGENTRQ_POSTGRES_ENABLED=true` and its DSN
   (`AGENTRQ_POSTGRES_HOST`, `_USER`, `_PASSWORD`, `_DBNAME`, `_PORT`).
   SQLite cannot run cluster mode: it is one instance's file.
@@ -73,7 +79,8 @@ AGENTRQ_SSL_ENABLED=false
   `AGENTRQ_HOOKS_STORAGE` set to `s3`, plus `AGENTRQ_S3_ENDPOINT` and
   `AGENTRQ_S3_BUCKET`. One instance reads what another wrote.
 - **Trusted proxies** naming the cluster proxy's hosts:
-  `AGENTRQ_TRUSTED_PROXIES`, or /admin/config, Network. An instance believes what the proxy tells it only from those addresses.
+  `AGENTRQ_TRUSTED_PROXIES`, or /admin/config, Network. An instance
+  believes what the proxy tells it only from those addresses.
 - **SSL off** (`AGENTRQ_SSL_ENABLED=false`). TLS ends in front of the
   instances. The auth cookie stays Secure: `app.cookieSecure`
   (`AGENTRQ_COOKIE_SECURE`), left unset, is on in cluster mode.
@@ -90,13 +97,14 @@ addresses, so they cannot live there.
 ## Set on /admin/config too
 
 The other settings cluster mode needs are ordinary stored settings, not
-env-only: trusted proxies, the four stores, S3 and SSL. Set them with their
-env vars, or on /admin/config: Network and SSL under Security, S3 and
-Artifacts under Storage, Skills, Pano and Hooks under Features.
+env-only: trusted proxies, the four stores, S3 and SSL. On its first start
+the server stores them from their env vars. After that, change them on
+/admin/config: Network and SSL under Security, S3 and Artifacts under
+Storage, Skills, Pano and Hooks under Features.
 
-- **A saved value wins over the env var.** Once a block is saved, its env
-  var no longer changes it. If SSL was ever turned on and saved, turn it off
-  on /admin/config.
+- **After the first start, the stored value wins.** Changing the env var
+  then does nothing. A server that ran before cluster mode keeps what it
+  stored then: set these on /admin/config before you turn cluster mode on.
 - **One save reaches every instance.** The database is shared, so each
   instance picks up the change at its next restart. Restart them one at a
   time.
