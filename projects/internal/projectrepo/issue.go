@@ -121,7 +121,6 @@ type IssueTaskRow struct {
 	WorkspaceID       int64
 	Title             string
 	Status            string
-	Role              projectmodel.IssueTaskRole
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	OwnerName         string
@@ -212,7 +211,6 @@ type IssueWork struct {
 	IssueID       int64
 	MapID         int64
 	MaxWorkspaces int64
-	Role          projectmodel.IssueTaskRole
 	At            time.Time
 }
 
@@ -501,7 +499,7 @@ func (r *repository) CountSubIssues(ctx context.Context, parentIDs []int64) ([]S
 func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error) {
 	rows := []IssueTaskRow{}
 	err := r.conn(ctx).Model(&coremodel.Task{}).
-		Select("tasks.id AS task_id, tasks.user_id, tasks.workspace_id, tasks.title, tasks.status, addon_projects_issue_tasks.role, "+
+		Select("tasks.id AS task_id, tasks.user_id, tasks.workspace_id, tasks.title, tasks.status, "+
 			"tasks.created_at, tasks.updated_at, COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture, "+
 			"COALESCE(curws.name, '') AS workspace_name, COALESCE(workspace_shares.team_workspace_id, 0) AS team_workspace_id, "+
 			"COALESCE(team_workspaces.name, '') AS team_workspace_name, "+
@@ -1034,7 +1032,7 @@ func (r *repository) StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Ta
 	if err := writeIssueActivity(tx, iss, who, projectmodel.IssueActionTaskLinked, 0, t.ID); err != nil {
 		return out, err
 	}
-	if err := tx.Create(&projectmodel.IssueTask{TaskID: t.ID, IssueID: iss.ID, Role: w.Role, CreatedAt: w.At}).Error; err != nil {
+	if err := tx.Create(&projectmodel.IssueTask{TaskID: t.ID, IssueID: iss.ID, CreatedAt: w.At}).Error; err != nil {
 		return out, err
 	}
 	out.Task = t

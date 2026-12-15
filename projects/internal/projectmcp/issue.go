@@ -53,8 +53,6 @@ type (
 		ChosenAgent      string `json:"chosenAgent,omitempty" jsonschema:"The agent to run it, as the workspace's task form names it"`
 		ChosenModel      string `json:"chosenModel,omitempty" jsonschema:"The model to run it with"`
 		ChosenEffort     string `json:"chosenEffort,omitempty" jsonschema:"The reasoning level to run it at"`
-		Role             string `json:"role,omitempty" jsonschema:"enum: build, review, fix. The step the task takes on the issue: build does its work (the default), review reviews the work done on it, fix fixes what a review found"`
-		Instructions     string `json:"instructions,omitempty" jsonschema:"Markdown of at most 16 KiB for this step, such as what a review looks at; it follows the role line at the top of the task's body"`
 	}
 	AddIssueLinkParams struct {
 		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
@@ -84,10 +82,10 @@ const issueToolDescription = "File, find and dispatch a team's issues. An issue 
 	"once a task works on it, its status follows that task. " + twoInputs +
 	"Every action takes teamId when the account is in more than one team, except with an identifier, whose key names the team. " +
 	"search (q: title words or an identifier, projectId, milestoneId, status, priority, assignee, workedBy, parentId, blocked, limit, cursor): issues of projects that are not archived; blockedByOpen counts the open issues each is blocked by, and openBlockers names the first three. " +
-	"get (issueId): one issue with its parent, sub-issues, the tasks that worked on it with their roles, blockedBy and blocks. " +
+	"get (issueId): one issue with its parent, sub-issues, the tasks that worked on it, blockedBy and blocks. " +
 	"create (projectId, title, and optional description, status, priority, milestoneId, parentId for a sub-issue, assigneeUserId, dueDate): at most 10 a minute. " +
 	"update (issueId, version): changes only the fields sent; status is refused while a task is open on it. " +
-	"workOn (issueId, workspaceId, and optional role: build, review or fix, and instructions): starts a task on it in one of the account's workspaces shared with the team, or a fork of one, refused while another is open; a review or a fix is another task on the same issue, not a sub-issue; the answer's openBlockers lists the open issues it is still blocked by. " +
+	"workOn (issueId, workspaceId): starts a task on it in one of the account's workspaces shared with the team, refused while another is open; the answer's openBlockers lists the open issues it is still blocked by. " +
 	"addLink (issueId, url or docId) and removeLink (issueId, linkId): links its tasks' messages do not already bring; a removed link stays removed. " +
 	"addBlocker and removeBlocker (issueId, blockerId): the issue is blocked by another of the team until that one is completed or rejected; one that would close a loop is refused, naming it. " +
 	"history (issueId): what changed, and who did it. Issues are deleted only from the page."
@@ -106,8 +104,8 @@ func (s *supervisorTools) issueActions() []addon.ToolAction {
 			"Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, it follows that task.",
 			`{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`),
 		action(addon.NewToolAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.workOnIssue),
-			"As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, or is a fork of one, and that one is put on the project if it is not yet. role names the step: build (the default) does the work, review reviews the work done on the issue, fix fixes what a review found; each is a task on this issue, listed with its role. The task's body is the role's line, then instructions, then the issue's identifier, title, link and description; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.",
-			`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl", "role": "review", "instructions": "Check the pull request against the issue's acceptance list."}`),
+			"As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.",
+			`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
 		action(addon.NewToolAction("addLink", "Link a URL or a Pano doc to an issue.", s.addIssueLink),
 			"Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.",
 			`{"issueId": "ENG-42", "url": "https://github.com/o/r/pull/12"}`),
@@ -200,7 +198,7 @@ func (s *supervisorTools) workOnIssue(ctx context.Context, call addon.ToolCall, 
 	}
 	rq := projectmapper.FromWorkOnIssueRequestViewToWorkOnIssueRequestEntity(projectview.WorkOnIssueRequest{WorkspaceID: args.WorkspaceID,
 		Assignee: args.Assignee, AllowAllCommands: args.AllowAllCommands, ChosenAgent: args.ChosenAgent,
-		ChosenModel: args.ChosenModel, ChosenEffort: args.ChosenEffort, Role: args.Role, Instructions: args.Instructions}, ref)
+		ChosenModel: args.ChosenModel, ChosenEffort: args.ChosenEffort}, ref)
 	if rq == nil {
 		return "", fmt.Errorf("workspaceId %q is not an id: take one from workspace list", args.WorkspaceID)
 	}

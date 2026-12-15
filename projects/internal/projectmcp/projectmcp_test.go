@@ -440,9 +440,8 @@ func TestIssues(t *testing.T) {
 	// Work on it, as the supervisor.
 	g.refused(t, bob, "issue", "workOn", map[string]any{"issueId": "", "workspaceId": id62(22)}, "neither")
 	g.refused(t, bob, "issue", "workOn", map[string]any{"issueId": "ENG-8", "workspaceId": "!"}, `workspaceId "!" is not an id`)
-	work := g.ok(t, bob, "issue", "workOn", map[string]any{"issueId": "ENG-8", "workspaceId": id62(22), "assignee": "human", "allowAllCommands": true, "chosenModel": "opus",
-		"role": "review", "instructions": "Check the PR"})
-	if work["mappedWorkspaceId"] != id62(22) || !g.issues.work.BySupervisor || g.issues.work.Role != "review" || g.issues.work.Instructions != "Check the PR" || g.issues.work.Task.Assignee != "human" ||
+	work := g.ok(t, bob, "issue", "workOn", map[string]any{"issueId": "ENG-8", "workspaceId": id62(22), "assignee": "human", "allowAllCommands": true, "chosenModel": "opus"})
+	if work["mappedWorkspaceId"] != id62(22) || !g.issues.work.BySupervisor || g.issues.work.Task.Assignee != "human" ||
 		!g.issues.work.Task.AllowAllCommands || g.issues.work.Task.ChosenModel != "opus" || g.issues.work.Ref.IssueID != 42 {
 		t.Errorf("work on it: %v, asked %+v", work, g.issues.work)
 	}

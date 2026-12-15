@@ -43,13 +43,3 @@ func TestIssueEnums(t *testing.T) {
 		}
 	}
 }
-
-// A stored role has its name; build is 0, so rows stored before roles read
-// as builds, and an unknown number reads as one too.
-func TestIssueTaskRoleNames(t *testing.T) {
-	for r, want := range map[IssueTaskRole]string{0: "build", IssueTaskRoleReview: "review", IssueTaskRoleFix: "fix", IssueTaskRoleFix + 1: "build"} {
-		if r.String() != want {
-			t.Errorf("role %d is named %q, want %q", r, r.String(), want)
-		}
-	}
-}

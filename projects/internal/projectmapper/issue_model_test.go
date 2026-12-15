@@ -40,15 +40,3 @@ func TestIssueEnumsMapByName(t *testing.T) {
 		t.Errorf("priorities map to %v", got)
 	}
 }
-
-// A task's role is stored by its number and read back by its name.
-func TestIssueTaskRolesMapByName(t *testing.T) {
-	for _, r := range []projectentity.IssueTaskRole{projectentity.IssueTaskRoleBuild, projectentity.IssueTaskRoleReview, projectentity.IssueTaskRoleFix} {
-		if got := FromIssueTaskRoleModelToEntity(FromIssueTaskRoleEntityToModel(r)); got != r {
-			t.Errorf("%q read back as %q", r, got)
-		}
-	}
-	if FromIssueTaskRoleEntityToModel("deploy") != projectmodel.IssueTaskRoleBuild {
-		t.Error("an unknown role is not stored as a build")
-	}
-}

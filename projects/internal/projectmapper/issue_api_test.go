@@ -55,9 +55,6 @@ func TestFromHTTPRequestToSearchIssuesRequestEntity(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("search = %+v, want %+v", got, want)
 	}
-	if got := read(map[string]string{"parent": "CTX-15"}); got == nil || got.ParentID != 0 || got.Parent == nil || *got.Parent != (projectentity.IssueRef{Key: "CTX", Number: 15}) {
-		t.Errorf("a parent identifier read as %+v", got)
-	}
 	got = read(map[string]string{"assignee": "unassigned", "workedBy": "me", "parent": "none", "blocked": "false"})
 	if got == nil || !got.Assignee.Unassigned || got.WorkedBy != 1 || !got.TopLevel || got.Blocked == nil || *got.Blocked {
 		t.Errorf("search = %+v", got)
@@ -84,19 +81,6 @@ func TestFromIssueRequestViewToIssueFieldsEntity(t *testing.T) {
 	if f := FromIssueRequestViewToIssueFieldsEntity(projectview.IssueRequest{ParentID: ptr("-")}); f != nil {
 		t.Errorf("a bad id read as %+v", f)
 	}
-	// A parent by its identifier, any case: resolved in its team later.
-	f = FromIssueRequestViewToIssueFieldsEntity(projectview.IssueRequest{ParentID: ptr(" ctx-15 ")})
-	if f == nil || f.ParentID != nil || f.Parent == nil || *f.Parent != (projectentity.IssueRef{Key: "CTX", Number: 15}) {
-		t.Errorf("a parent identifier read as %+v", f)
-	}
-	for _, bad := range []string{"-", "--"} {
-		if f := FromIssueRequestViewToIssueFieldsEntity(projectview.IssueRequest{ParentID: ptr(bad)}); f != nil {
-			t.Errorf("parent %q read as %+v", bad, f)
-		}
-	}
-	if bad := FromIssueRequestViewToIssueFieldsEntity(projectview.IssueRequest{AssigneeUserID: ptr("-")}); bad != nil {
-		t.Errorf("a bad assignee read as %+v", bad)
-	}
 }
 
 // A work on an issue carries the New Task form's choices, in a workspace
@@ -104,11 +88,9 @@ func TestFromIssueRequestViewToIssueFieldsEntity(t *testing.T) {
 func TestFromWorkOnIssueRequestViewToWorkOnIssueRequestEntity(t *testing.T) {
 	ref := projectentity.IssueRef{UserID: 1, TeamID: 2, IssueID: 3}
 	got := FromWorkOnIssueRequestViewToWorkOnIssueRequestEntity(projectview.WorkOnIssueRequest{WorkspaceID: id(4), Assignee: "human",
-		AllowAllCommands: true, ClearContext: true, ChosenAgent: "a", ChosenModel: "m", ChosenEffort: "e", Title: "T", Body: ptr("B"),
-		Role: "review", Instructions: "I"}, ref)
+		AllowAllCommands: true, ClearContext: true, ChosenAgent: "a", ChosenModel: "m", ChosenEffort: "e", Title: "T", Body: ptr("B")}, ref)
 	want := &projectentity.WorkOnIssueRequest{Ref: ref, WorkspaceID: 4, Task: projectentity.TaskChoices{Assignee: "human",
-		AllowAllCommands: true, ClearContext: true, ChosenAgent: "a", ChosenModel: "m", ChosenEffort: "e"}, Title: "T", Body: ptr("B"),
-		Role: "review", Instructions: "I"}
+		AllowAllCommands: true, ClearContext: true, ChosenAgent: "a", ChosenModel: "m", ChosenEffort: "e"}, Title: "T", Body: ptr("B")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("work = %+v, want %+v", got, want)
 	}
@@ -148,12 +130,12 @@ func TestIssueViews(t *testing.T) {
 		t.Errorf("rendered = %+v", got)
 	}
 	d := projectentity.IssueDetail{Issue: iss, Parent: &projectentity.Issue{ID: 6}, SubIssues: []projectentity.Issue{{ID: 9}},
-		Tasks:     []projectentity.IssueTask{{TaskID: 11, Title: "t", Status: "ongoing", Role: projectentity.IssueTaskRoleReview, Owner: bob, Workspace: projectentity.IssueWorkspace{WorkspaceID: 7}, CreatedAt: at}},
+		Tasks:     []projectentity.IssueTask{{TaskID: 11, Title: "t", Status: "ongoing", Owner: bob, Workspace: projectentity.IssueWorkspace{WorkspaceID: 7}, CreatedAt: at}},
 		Links:     []projectentity.IssueLink{{ID: 12, IssueID: 1, Kind: projectentity.LinkKindPano, DocID: 13, AddedBy: bob, Source: projectentity.IssueLinkSourceAuto, FromTaskID: 11}},
 		BlockedBy: []projectentity.IssueBlocker{{ID: 14, Identifier: "ENG-1", Status: projectentity.IssueStatusBlocked, ProjectID: 3}},
 		Blocks:    []projectentity.IssueBlocker{{ID: 15, Identifier: "ENG-9", Status: projectentity.IssueStatusCompleted, ProjectID: 3}}}
 	r := decode[projectview.IssueResponse](t, FromIssueDetailEntityToHTTPResponse(d))
-	if r.Parent == nil || r.Parent.ID != id(6) || len(r.SubIssues) != 1 || r.Tasks[0].TaskID != id(11) || r.Tasks[0].Role != "review" || r.Links[0].DocID != id(13) ||
+	if r.Parent == nil || r.Parent.ID != id(6) || len(r.SubIssues) != 1 || r.Tasks[0].TaskID != id(11) || r.Links[0].DocID != id(13) ||
 		r.Links[0].Source != "auto" || r.Links[0].FromTaskID != id(11) || r.BlockedBy[0].Status != "blocked" || r.Blocks[0].ID != id(15) {
 		t.Errorf("detail = %+v", r)
 	}
