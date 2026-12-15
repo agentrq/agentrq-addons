@@ -72,8 +72,8 @@ AGENTRQ_SSL_ENABLED=false
   `AGENTRQ_SKILLS_STORAGE`, `AGENTRQ_PANO_STORAGE` and
   `AGENTRQ_HOOKS_STORAGE` set to `s3`, plus `AGENTRQ_S3_ENDPOINT` and
   `AGENTRQ_S3_BUCKET`. One instance reads what another wrote.
-- **`AGENTRQ_TRUSTED_PROXIES`** naming the cluster proxy's hosts. An
-  instance believes what the proxy tells it only from those addresses.
+- **Trusted proxies** naming the cluster proxy's hosts:
+  `AGENTRQ_TRUSTED_PROXIES`, or /admin/config, Network. An instance believes what the proxy tells it only from those addresses.
 - **SSL off** (`AGENTRQ_SSL_ENABLED=false`). TLS ends in front of the
   instances. The auth cookie stays Secure: `app.cookieSecure`
   (`AGENTRQ_COOKIE_SECURE`), left unset, is on in cluster mode.
@@ -87,8 +87,23 @@ vars only and never stored. The stored config is shared by every instance,
 through the database. But each instance has its own id and its own
 addresses, so they cannot live there.
 
-`ssl` is a stored block. If it was ever turned on and saved, turn it off on
-/admin/config: the env var no longer overrides it.
+## Set on /admin/config too
+
+The other settings cluster mode needs are ordinary stored settings, not
+env-only: trusted proxies, the four stores, S3 and SSL. Set them with their
+env vars, or on /admin/config: Network and SSL under Security, S3 and
+Artifacts under Storage, Skills, Pano and Hooks under Features.
+
+- **A saved value wins over the env var.** Once a block is saved, its env
+  var no longer changes it. If SSL was ever turned on and saved, turn it off
+  on /admin/config.
+- **One save reaches every instance.** The database is shared, so each
+  instance picks up the change at its next restart. Restart them one at a
+  time.
+- **A save is checked as a start is.** On a cluster instance, /admin/config
+  refuses a save that cluster mode could not start with, such as clearing
+  the trusted proxies, setting a store to local, or turning SSL on. A save
+  cannot stop the next start.
 
 ## Start-up refusals
 
