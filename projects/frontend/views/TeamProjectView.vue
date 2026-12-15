@@ -45,13 +45,13 @@
           </div>
           <!-- Its facts, each a control that saves it. -->
           <div class="mt-2 flex flex-wrap items-center gap-x-3 @min-[48rem]:gap-x-4 gap-y-1 min-w-0" data-test="project-props">
-            <PropertyMenu :model-value="project.status" :options="PROJECT_STATUSES" aria-label="Status" data-test="project-status-menu" @update:model-value="save({ status: $event })">
+            <PropertyMenu :model-value="project.status" :options="PROJECT_STATUSES" aria-label="Status" filterable search-label="Search statuses" data-test="project-status-menu" @update:model-value="save({ status: $event })">
               <template #icon="{ option }"><StatusIcon v-if="option" :status="option.value" /></template>
             </PropertyMenu>
-            <PropertyMenu :model-value="project.priority" :options="PRIORITIES" aria-label="Priority" data-test="project-priority-menu" @update:model-value="save({ priority: $event })">
+            <PropertyMenu :model-value="project.priority" :options="PRIORITIES" aria-label="Priority" filterable search-label="Search priorities" data-test="project-priority-menu" @update:model-value="save({ priority: $event })">
               <template #icon="{ option }"><PriorityIcon v-if="option" :priority="option.value" /></template>
             </PropertyMenu>
-            <PropertyMenu :model-value="project.lead?.userId || ''" :options="leads" aria-label="Lead" placeholder="No lead" data-test="project-lead-menu" @update:model-value="save({ leadUserId: $event })">
+            <PropertyMenu :model-value="project.lead?.userId || ''" :options="leads" aria-label="Lead" placeholder="No lead" filterable search-label="Search members" data-test="project-lead-menu" @update:model-value="save({ leadUserId: $event })">
               <template #icon="{ option }"><OwnerAvatar v-if="option?.owner" :owner="option.owner" size="sm" /></template>
             </PropertyMenu>
             <span class="inline-flex items-center gap-1.5 h-7 text-xs text-gray-600 dark:text-zinc-300" data-test="project-dates">

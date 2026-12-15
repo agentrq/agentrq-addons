@@ -59,7 +59,7 @@
              primary action beside them, always shown, never moves. -->
         <div class="col-start-2 row-start-1 @min-[40rem]:row-end-4 flex items-center gap-2">
           <div class="shrink-0" :class="TITLE_ACTIONS" data-test="issue-actions">
-            <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="editing = true">
+            <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="edit('title')">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
             </button>
             <button type="button" :class="ICON_BUTTON" class="hover:!text-red-600 dark:hover:!text-red-400" aria-label="Delete issue" data-test="issue-delete"
@@ -83,7 +83,7 @@
           <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-y-0.5 text-xs">
             <dt :class="PROP">Assignee</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.assignee?.userId || ''" :options="assignees" aria-label="Assignee" placeholder="Unassigned" data-test="issue-assignee"
+              <PropertyMenu :model-value="issue.assignee?.userId || ''" :options="assignees" aria-label="Assignee" placeholder="Unassigned" filterable search-label="Search members" data-test="issue-assignee"
                             @update:model-value="save({ assigneeUserId: $event })">
                 <template #icon="{ option }">
                   <OwnerAvatar v-if="option?.owner" :owner="option.owner" size="sm" />
@@ -94,7 +94,7 @@
 
             <dt :class="PROP">Status</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.status" :options="ISSUE_STATUSES" aria-label="Status" :disabled="!!openTask" :reason="statusReason"
+              <PropertyMenu :model-value="issue.status" :options="ISSUE_STATUSES" aria-label="Status" filterable search-label="Search statuses" :disabled="!!openTask" :reason="statusReason"
                             :locked-tip="openTask ? STATUS_LOCKED_TIP : ''" data-test="issue-status" @update:model-value="save({ status: $event })">
                 <template #icon="{ option }"><StatusIcon v-if="option" :status="option.value" /></template>
               </PropertyMenu>
@@ -102,14 +102,14 @@
 
             <dt :class="PROP">Priority</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.priority" :options="PRIORITIES" aria-label="Priority" data-test="issue-priority" @update:model-value="save({ priority: $event })">
+              <PropertyMenu :model-value="issue.priority" :options="PRIORITIES" aria-label="Priority" filterable search-label="Search priorities" data-test="issue-priority" @update:model-value="save({ priority: $event })">
                 <template #icon="{ option }"><PriorityIcon v-if="option" :priority="option.value" /></template>
               </PropertyMenu>
             </dd>
 
             <dt :class="PROP">Milestone</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.milestoneId || ''" :options="milestoneOptions" aria-label="Milestone" placeholder="No milestone" data-test="issue-milestone"
+              <PropertyMenu :model-value="issue.milestoneId || ''" :options="milestoneOptions" aria-label="Milestone" placeholder="No milestone" filterable search-label="Search milestones" data-test="issue-milestone"
                             @update:model-value="save({ milestoneId: $event })">
                 <template #icon="{ option }"><MilestoneIcon v-if="option?.value" /><span v-else :class="NO_ICON" aria-hidden="true"></span></template>
               </PropertyMenu>
@@ -117,14 +117,14 @@
 
             <dt :class="PROP">Project</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.projectId" :options="projectOptions" aria-label="Project" data-test="issue-project" @update:model-value="save({ projectId: $event })">
+              <PropertyMenu :model-value="issue.projectId" :options="projectOptions" aria-label="Project" filterable search-label="Search projects" data-test="issue-project" @update:model-value="save({ projectId: $event })">
                 <template #icon="{ option }"><ProjectIcon v-if="option" :icon="option.icon" :color="option.color" /></template>
               </PropertyMenu>
             </dd>
 
             <dt :class="PROP">Parent</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.parentId" :options="parentOptions" aria-label="Parent" placeholder="No parent" :full-title="true" data-test="issue-parent"
+              <PropertyMenu :model-value="issue.parentId" :options="parentOptions" aria-label="Parent" placeholder="No parent" filterable search-label="Search issues" :full-title="true" data-test="issue-parent"
                             :disabled="!!issue.subIssues" :locked-tip="issue.subIssues ? PARENT_LOCKED_TIP : ''"
                             @update:model-value="save({ parentId: $event })">
                 <template #icon="{ option }"><StatusIcon v-if="option?.status" :status="option.status" /><span v-else :class="NO_ICON" aria-hidden="true"></span></template>
@@ -149,8 +149,10 @@
 
         <div class="@min-[64rem]:order-1 flex-1 min-w-0 space-y-9">
           <!-- The task messages' own renderer and .md-body styling. -->
-          <MarkdownBody v-if="issue.description" :text="issue.description" class="text-[14px] text-gray-700 dark:text-zinc-300" data-test="issue-description" />
-          <button v-else type="button" :class="QUIET_ADD" data-test="issue-describe" @click="editing = true">
+          <!-- A click on the words edits them; a link in them still opens, and
+               words being selected stay selected. -->
+          <MarkdownBody v-if="issue.description" :text="issue.description" class="text-[14px] text-gray-700 dark:text-zinc-300 cursor-text" data-test="issue-description" @click="editDescription" />
+          <button v-else type="button" :class="QUIET_ADD" data-test="issue-describe" @click="edit('description')">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
             <span class="[text-box:trim-both_cap_alphabetic]">Add a description</span>
           </button>
@@ -244,7 +246,7 @@
       <NewIssueModal :show="creating" :team-id="teamId" :project-id="issue.projectId" :parent-id="creatingParent" :members="members"
                      @close="creating = false" @created="onCreated" />
       <AddLinkModal :show="addingLink" :team-id="teamId" :issue-id="issue.id" :links="links" @close="addingLink = false" @added="onLinkAdded" />
-      <EditIssueModal :show="editing" :team-id="teamId" :issue="issue" @close="editing = false" @saved="onEdited" />
+      <EditIssueModal :show="editing" :team-id="teamId" :issue="issue" :focus="editFocus" @close="editing = false" @saved="onEdited" />
       <DeleteModal :show="deleting" title="Delete issue" :message="deleteMessage" confirm-label="Delete issue" @close="deleting = false" @confirm="remove" />
       <DeleteModal :show="!!unlinking" title="Unlink the task" :message="unlinkMessage" confirm-label="Unlink" @close="unlinking = null" @confirm="unlink" />
     </template>
@@ -328,6 +330,16 @@ const working = ref(false);
 const creating = ref(false);
 const creatingParent = ref('');
 const editing = ref(false);
+// The editor's first field: the one that was clicked to open it.
+const editFocus = ref('title');
+function edit(field) {
+  editFocus.value = field;
+  editing.value = true;
+}
+function editDescription(e) {
+  if (e.target.closest('a, button, summary, input, details') || window.getSelection()?.toString()) return;
+  edit('description');
+}
 const deleting = ref(false);
 const unlinking = ref(null);
 

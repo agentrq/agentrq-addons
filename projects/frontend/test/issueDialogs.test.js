@@ -48,8 +48,36 @@ vi.mock('../../../agentrq/frontend/src/components/AgentPickerChip.vue', async ()
   };
 });
 
+// The local title model, as a page sees it: the test says whether this
+// browser runs it, and answers for it.
+const titler = vi.hoisted(() => ({ supported: false, last: null }));
+vi.mock('../../../agentrq/frontend/src/composables/useAutoTitle', async () => {
+  const { ref } = await import('vue');
+  return {
+    useAutoTitle(description, title) {
+      const t = {
+        isSupported: titler.supported,
+        isGenerating: ref(false),
+        isModelLoading: ref(false),
+        modelProgress: ref(0),
+        isOverridden: ref(false),
+        markOverridden: vi.fn(() => { t.isOverridden.value = true; }),
+        generateTitle: vi.fn(() => { t.isOverridden.value = false; t.isGenerating.value = true; t.from = description.value; }),
+        // The model's answer.
+        answer(name) {
+          if (!t.isOverridden.value) title.value = name;
+          t.isGenerating.value = false;
+        },
+      };
+      titler.last = t;
+      return t;
+    },
+  };
+});
+
 import * as api from '../api';
 import { useTeamStore } from '../../../agentrq/frontend/src/stores/teamStore';
+import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
 import { CHANGED_ELSEWHERE } from '../composables/useProjects';
 import NewIssueModal from '../components/projects/NewIssueModal.vue';
@@ -362,6 +390,152 @@ describe('NewIssueModal', () => {
     expect(emitted.close).toHaveLength(2);
   });
 
+  describe('with the local title model', () => {
+    beforeEach(() => { titler.supported = true; });
+    afterEach(() => { titler.supported = false; });
+    const sparkle = () => $('[data-test=issue-title-generate]');
+    const create = () => $('[data-test=issue-create]');
+    const label = () => text($('[data-test=new-issue-modal] label'));
+
+    it('names the title from the description with the sparkle, once there is enough to name it from', async () => {
+      await mount(NewIssueModal, props());
+      // Optional: no asterisk, and the placeholder says how.
+      expect(label()).toBe('Title');
+      expect($('[data-test=issue-title-input]').placeholder).toBe('What needs doing, or leave it to the description');
+      expect(sparkle()).toBeNull();
+      await type($('[data-test=issue-description-input]'), ' abc ');
+      expect(sparkle()).toBeNull();
+      expect(create().disabled).toBe(true);
+      await type($('[data-test=issue-description-input]'), 'The login page fails');
+      expect($('[data-test=issue-title-input]').className).toContain('pr-10');
+      expect(sparkle().getAttribute('aria-label')).toBe('Generate title from description');
+
+      const tooltip = useTooltipStore(pinia);
+      sparkle().dispatchEvent(new MouseEvent('mouseenter'));
+      expect(tooltip.text).toBe('Generate title from description');
+      titler.last.isModelLoading.value = true;
+      titler.last.modelProgress.value = 40;
+      await flush();
+      sparkle().dispatchEvent(new MouseEvent('mouseenter'));
+      expect(tooltip.text).toBe('Loading model… 40%');
+      sparkle().dispatchEvent(new MouseEvent('mouseleave'));
+      expect(tooltip.visible).toBe(false);
+
+      await click(sparkle());
+      expect(titler.last.generateTitle).toHaveBeenCalledTimes(1);
+      expect(titler.last.from).toBe('The login page fails');
+      expect(sparkle().disabled).toBe(true);
+      expect($('[data-test=issue-title-generating]')).not.toBeNull();
+      expect($('[data-test=issue-title-input]').placeholder).toBe('Generating title…');
+      // Naming by the sparkle creates nothing.
+      expect(create().textContent.trim()).toBe('Create issue');
+      titler.last.answer('Fix the login page');
+      await flush();
+      expect($('[data-test=issue-title-input]').value).toBe('Fix the login page');
+      expect(sparkle().disabled).toBe(false);
+      expect(api.createIssue).not.toHaveBeenCalled();
+    });
+
+    it('keeps a title typed while it was being named', async () => {
+      await mount(NewIssueModal, props());
+      await type($('[data-test=issue-description-input]'), 'The login page fails');
+      await click(sparkle());
+      await type($('[data-test=issue-title-input]'), 'Mine');
+      expect(titler.last.markOverridden).toHaveBeenCalled();
+      titler.last.answer('Theirs');
+      await flush();
+      expect($('[data-test=issue-title-input]').value).toBe('Mine');
+    });
+
+    it('names an issue left untitled before it is created', async () => {
+      const { emitted } = await mount(NewIssueModal, props());
+      await type($('[data-test=issue-description-input]'), 'The login page fails');
+      expect(create().disabled).toBe(false);
+      await submit('form');
+      expect(titler.last.generateTitle).toHaveBeenCalledTimes(1);
+      expect(create().textContent.trim()).toBe('Naming…');
+      expect(create().disabled).toBe(true);
+      expect(api.createIssue).not.toHaveBeenCalled();
+      titler.last.answer('Fix the login page');
+      await flush();
+      expect(api.createIssue).toHaveBeenCalledWith('t1', expect.objectContaining({ title: 'Fix the login page', description: 'The login page fails' }));
+      expect(emitted.created).toHaveLength(1);
+      expect(create().textContent.trim()).toBe('Create issue');
+    });
+
+    it('waits for a name the sparkle already asked for, rather than asking again', async () => {
+      await mount(NewIssueModal, props());
+      await type($('[data-test=issue-description-input]'), 'The login page fails');
+      await click(sparkle());
+      await submit('form');
+      expect(titler.last.generateTitle).toHaveBeenCalledTimes(1);
+      titler.last.answer('Fix the login page');
+      await flush();
+      expect(api.createIssue).toHaveBeenCalledWith('t1', expect.objectContaining({ title: 'Fix the login page' }));
+    });
+
+    it('asks for a title when the model gives none, and creates nothing', async () => {
+      await mount(NewIssueModal, props());
+      await type($('[data-test=issue-description-input]'), 'The login page fails');
+      await submit('form');
+      titler.last.answer('  ');
+      await flush();
+      expect(api.createIssue).not.toHaveBeenCalled();
+      expect(text($('[data-test=issue-create-error]'))).toBe('No title came from the description: give it one.');
+      expect(document.activeElement).toBe($('[data-test=issue-title-input]'));
+      expect(create().disabled).toBe(false);
+    });
+
+    it('creates nothing when it is closed while the title is named', async () => {
+      const { state, emitted } = await mount(NewIssueModal, props());
+      await type($('[data-test=issue-description-input]'), 'The login page fails');
+      await submit('form');
+      state.show = false;
+      await flush();
+      titler.last.answer('Fix the login page');
+      await flush();
+      expect(api.createIssue).not.toHaveBeenCalled();
+      expect(emitted.created).toEqual([]);
+    });
+  });
+
+  it('needs a title where the local title model does not run (a phone)', async () => {
+    await mount(NewIssueModal, props());
+    expect(text($('[data-test=new-issue-modal] label'))).toBe('Title *');
+    expect($('[data-test=issue-title-input]').placeholder).toBe('What needs doing');
+    await type($('[data-test=issue-description-input]'), 'The login page fails');
+    expect($('[data-test=issue-title-generate]')).toBeNull();
+    expect($('[data-test=issue-title-input]').className).not.toContain('pr-10');
+    expect($('[data-test=issue-create]').disabled).toBe(true);
+  });
+
+  it('searches every one of its menus', async () => {
+    await mount(NewIssueModal, props());
+    const searchIn = async (test, q) => {
+      $(`[data-test=${test}]`).click();
+      await flush();
+      const field = $('[data-test=property-search]');
+      const placeholder = field.placeholder;
+      field.value = q;
+      field.dispatchEvent(new Event('input'));
+      await flush();
+      const labels = $$('[data-test=property-option-label]').map(text);
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await flush();
+      return [placeholder, labels];
+    };
+    expect(await searchIn('issue-project', 'DO')).toEqual(['Search projects', ['Docs']]);
+    expect(await searchIn('issue-milestone', 'lau')).toEqual(['Search milestones', ['Launch']]);
+    expect(await searchIn('issue-parent', 'plt-9')).toEqual(['Search issues', ['PLT-9 Guide']]);
+    expect(await searchIn('issue-priority', 'urg')).toEqual(['Search priorities', ['Urgent']]);
+    expect(await searchIn('issue-assignee', 'bea')).toEqual(['Search members', ['bea@x.test']]);
+    expect(text($('[data-test=issue-project] [data-test=property-value]'))).toBe('Docs');
+    expect(text($('[data-test=issue-milestone] [data-test=property-value]'))).toBe('Launch');
+    expect(text($('[data-test=issue-parent] [data-test=property-value]'))).toBe('PLT-9 Guide');
+    expect(text($('[data-test=issue-priority] [data-test=property-value]'))).toBe('Urgent');
+    expect(text($('[data-test=issue-assignee] [data-test=property-value]'))).toBe('bea@x.test');
+  });
+
   it('focuses nothing when it is gone before it drew', async () => {
     await mount(NewIssueModal, props(), { wait: false });
     app.unmount();
@@ -379,6 +553,13 @@ describe('EditIssueModal', () => {
 
   beforeEach(() => {
     api.updateIssue.mockResolvedValue({ ...issue, title: 'Login page', version: 5 });
+  });
+
+  it('opens on the description, its caret at the end, when that is what was clicked', async () => {
+    await mount(EditIssueModal, props({ focus: 'description' }));
+    const area = $('[data-test=edit-issue-description]');
+    expect(document.activeElement).toBe(area);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([9, 9]);
   });
 
   it('opens filled from the issue, with the focus on the title, under its status', async () => {

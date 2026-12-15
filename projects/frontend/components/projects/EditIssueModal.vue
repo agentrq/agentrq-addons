@@ -20,7 +20,7 @@
       </FormField>
       <FormField label="Description" optional description="Markdown, as in a task's messages.">
         <template #default="f">
-          <textarea :id="f.id" v-model="description" rows="10" data-test="edit-issue-description" :class="fieldClass(false)" class="!h-auto font-mono text-[13px] leading-relaxed" @keydown.enter.stop></textarea>
+          <textarea :id="f.id" ref="descriptionInput" v-model="description" rows="10" data-test="edit-issue-description" :class="fieldClass(false)" class="!h-auto font-mono text-[13px] leading-relaxed" @keydown.enter.stop></textarea>
         </template>
       </FormField>
       <FieldError v-if="error" :message="error" data-test="edit-issue-error" />
@@ -47,6 +47,8 @@ const props = defineProps({
   show: Boolean,
   teamId: { type: String, required: true },
   issue: { type: Object, default: null },
+  // The field it opens on: the description when that is what was clicked.
+  focus: { type: String, default: 'title' },
 });
 const emit = defineEmits(['close', 'saved']);
 
@@ -55,6 +57,7 @@ const description = ref('');
 const busy = ref(false);
 const error = ref('');
 const titleInput = ref(null);
+const descriptionInput = ref(null);
 // The version the form was filled from: the page reads the issue again as
 // teammates change it, and saving from a newer version would put these
 // words over their change unseen.
@@ -67,7 +70,14 @@ watch(() => props.show, async (open) => {
   version = props.issue.version;
   error.value = '';
   await nextTick();
-  titleInput.value?.focus();
+  if (props.focus !== 'description') {
+    titleInput.value?.focus();
+    return;
+  }
+  // The caret at the end of the words, ready to add to them.
+  const area = descriptionInput.value;
+  area?.focus();
+  area?.setSelectionRange(area.value.length, area.value.length);
 }, { immediate: true });
 
 async function submit() {

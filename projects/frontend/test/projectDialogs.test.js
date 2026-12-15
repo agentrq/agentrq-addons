@@ -698,6 +698,30 @@ describe('NewProjectModal', () => {
     expect(input('project-create').disabled).toBe(false);
   });
 
+  it('searches its status, priority and lead menus', async () => {
+    keyed();
+    await mount(NewProjectModal, props({ me: 'u9' }));
+    const searchIn = async (test, q) => {
+      $(`[data-test=${test}]`).click();
+      await flush();
+      const field = $('[data-test=property-search]');
+      const placeholder = field.placeholder;
+      field.value = q;
+      field.dispatchEvent(new Event('input'));
+      await flush();
+      const labels = $$('[data-test=property-option-label]').map(text);
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await flush();
+      return [placeholder, labels];
+    };
+    expect(await searchIn('project-status', 'ongo')).toEqual(['Search statuses', ['Ongoing']]);
+    expect(await searchIn('project-priority', 'URG')).toEqual(['Search priorities', ['Urgent']]);
+    expect(await searchIn('project-lead', 'bob')).toEqual(['Search members', ['bob@x.io']]);
+    expect(text($('[data-test=project-status] [data-test=property-value]'))).toBe('Ongoing');
+    expect(text($('[data-test=project-priority] [data-test=property-value]'))).toBe('Urgent');
+    expect(text($('[data-test=project-lead] [data-test=property-value]'))).toBe('bob@x.io');
+  });
+
   it('a team with a key sends none, and its picks of status, priority, lead and dates', async () => {
     api.createProject.mockResolvedValue({ project: { id: 'p2' } });
     keyed();
