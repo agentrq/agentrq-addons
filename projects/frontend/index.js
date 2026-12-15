@@ -14,7 +14,8 @@ import * as api from './projectApi';
 import { adminConfig } from './adminConfig';
 import { projectTools } from './webmcp';
 import { TIMELINE } from './utils/projectGlyphs';
-import { ISSUE_LINK_PATH, issueStatusLabel } from './utils/projects';
+import { ISSUE_LINK_PATH, PROJECT_LINK_PATH, issueStatusLabel } from './utils/projects';
+import { projectTextLinks } from './composables/useTextLinks';
 import { findTriggerProject, loadTriggerTeams } from './composables/useTriggerProjects';
 import ProjectIcon from './components/projects/ProjectIcon.vue';
 import StatusIcon from './components/projects/StatusIcon.vue';
@@ -94,8 +95,11 @@ export default {
     itemPlace: (issue) => issue.projectName,
   }],
 
-  // A link to an issue's page is listed with a task's issues.
-  linkPaths: [ISSUE_LINK_PATH],
+  // A link to an issue's page is listed with a task's issues, a project's with its projects.
+  linkPaths: [ISSUE_LINK_PATH, PROJECT_LINK_PATH],
+
+  // An issue key or a project's id, written bare, links to its page.
+  textLinks: projectTextLinks(),
 
   webmcp: projectTools,
 };

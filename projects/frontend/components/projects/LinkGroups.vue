@@ -7,7 +7,7 @@
 <!-- A project's or an issue's links, read and grouped by the task Links
      panel's own rules (useTaskLinks' classifyLink and groupLinks) and drawn
      with its marks: a pull request or run by its number and repository with
-     the host's mark, a Pano doc by its title, anything else by its title and
+     the host's mark, an issue by its key and title with the app's, a Pano doc by its title, anything else by its title and
      site. One flat row each, and at its end whoever found it: the agent, or
      the member who added it. A link found in a task's reply names that task
      beside it, and in the tooltip who found it there. A removed link is not drawn. With `removable`,
@@ -29,6 +29,10 @@
               <span class="shrink-0 font-medium tabular-nums text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic]">{{ l.sigil }}{{ l.number }}</span>
               <span v-if="l.title" class="min-w-0 truncate text-gray-700 dark:text-zinc-300 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="link-title">{{ l.title }}</span>
               <span class="shrink-0 text-[12px] text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]" data-test="link-repo">{{ l.repo }}</span>
+            </template>
+            <template v-else-if="l.code">
+              <span class="shrink-0 font-medium text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic]" data-test="link-code">{{ l.code }}</span>
+              <span v-if="l.name" class="min-w-0 truncate text-gray-700 dark:text-zinc-300 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="link-title">{{ l.name }}</span>
             </template>
             <template v-else>
               <span class="min-w-0 truncate text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="link-label">{{ l.label }}</span>
