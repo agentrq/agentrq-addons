@@ -84,11 +84,13 @@ let app;
 let el;
 let tab;
 
-async function mount(props = {}) {
+let router;
+
+async function mount(props = {}, path = '/teams/t1/projects/p1') {
   el = document.createElement('div');
   document.body.appendChild(el);
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { render: () => null } }] });
-  await router.push('/teams/t1/projects/p1');
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { render: () => null } }] });
+  await router.push(path);
   await router.isReady();
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -208,6 +210,22 @@ describe('IssuesTab', () => {
     expect(stub('IssuesToolbar').props.view).toBe('list');
     await emit('IssuesToolbar', 'update:view', 'board');
     expect($('[data-stub="IssueBoard"]')).not.toBeNull();
+  });
+
+  it("reads the milestone filter from the address, and keeps it there", async () => {
+    await mount({}, '/teams/t1/projects/p1?tab=issues&milestone=m1');
+    expect(stub('IssuesToolbar').props.milestone).toBe('m1');
+    expect(api.searchIssues).toHaveBeenLastCalledWith('t1', expect.objectContaining({ project: 'p1', milestone: 'm1' }));
+
+    await emit('IssuesToolbar', 'update:milestone', '');
+    expect(router.currentRoute.value.query).toEqual({ tab: 'issues' });
+    expect(stub('IssuesToolbar').props.milestone).toBe('');
+    expect(api.searchIssues.mock.lastCall[1].milestone).toBeUndefined();
+
+    // A repeated key in the address is not a milestone.
+    await router.replace('/teams/t1/projects/p1?milestone=m1&milestone=m2');
+    await flush();
+    expect(stub('IssuesToolbar').props.milestone).toBe('');
   });
 
   it('asks the server again for each filter at once, and for the search once typing pauses', async () => {
