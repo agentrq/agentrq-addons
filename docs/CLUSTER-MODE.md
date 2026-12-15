@@ -1,0 +1,127 @@
+# Cluster mode
+
+Cluster mode runs several AgentRQ instances as one server. They sit behind
+the cluster proxy, and share one Postgres database and one S3 bucket. Each
+instance is the same `agentrq-pro` image, set up with the env vars below.
+
+Cluster mode needs the cluster proxy, which is licensed separately. Ask at
+[agentrq.com](https://agentrq.com). This page covers AgentRQ's side only:
+what each instance needs to start in cluster mode.
+
+It is off by default. Off, none of it runs.
+
+> **Turn it on only once the cluster proxy is in front of the instances.**
+> In cluster mode an instance refuses an agentrqd connection made to it
+> directly, and it gets no TLS certificates of its own. Without the proxy,
+> machines cannot connect and browsers get no HTTPS.
+
+## Env vars
+
+Set these on every instance.
+
+| Env var | What it is |
+|---|---|
+| `AGENTRQ_CLUSTER_ENABLED` | `true` turns cluster mode on. Default `false`. |
+| `AGENTRQ_CLUSTER_SECRET` | Signs and checks the calls between the proxy and the instances. At least 32 bytes. The same on every instance and on the proxy. |
+| `AGENTRQ_CLUSTER_SECRET_PREVIOUS` | Set only while you rotate the secret: the old one, still accepted. At least 32 bytes when set. Unset it once every instance and the proxy have the new one. |
+| `AGENTRQ_CLUSTER_UPSTREAM_ADDR` | The `host:port` the proxy sends this instance's public traffic to. |
+| `AGENTRQ_CLUSTER_INTERNAL_ADDR` | A private `host:port` for the proxy's calls to `/internal/v1/*`. Never the public port, and never reachable from outside. |
+| `AGENTRQ_INSTANCE_ID` | Optional. The instance's name. Unset, it is `node-<node>`, from the node number it holds. Two live instances never share one. |
+| `MONOFLAKE_NODE` | Leave it unset. Each instance then leases a free node number (1-1023) from Postgres, and every host runs the same config. |
+
+Either address may be a port alone, such as `:8080`. The host is then found
+at start-up: the address this instance reaches Postgres from. Give the full
+`host:port` when that is loopback, as when Postgres runs on the same host.
+
+```sh
+PORT=2026
+AGENTRQ_CLUSTER_ENABLED=true
+AGENTRQ_CLUSTER_SECRET=<32 bytes or more, the same everywhere>
+AGENTRQ_CLUSTER_UPSTREAM_ADDR=:2026
+AGENTRQ_CLUSTER_INTERNAL_ADDR=:9090
+AGENTRQ_TRUSTED_PROXIES=10.0.0.5,10.0.0.6
+
+AGENTRQ_POSTGRES_ENABLED=true
+AGENTRQ_POSTGRES_HOST=db.internal
+AGENTRQ_POSTGRES_USER=agentrq
+AGENTRQ_POSTGRES_PASSWORD=<password>
+AGENTRQ_POSTGRES_DBNAME=agentrq
+
+AGENTRQ_ARTIFACTS_STORAGE=s3
+AGENTRQ_SKILLS_STORAGE=s3
+AGENTRQ_PANO_STORAGE=s3
+AGENTRQ_HOOKS_STORAGE=s3
+AGENTRQ_S3_ENDPOINT=https://s3.example.com
+AGENTRQ_S3_BUCKET=agentrq
+AGENTRQ_S3_ACCESS_KEY=<key>
+AGENTRQ_S3_SECRET_ACCESS_KEY=<secret>
+
+AGENTRQ_SSL_ENABLED=false
+```
+
+## Requirements
+
+- **Postgres**, 14 or later: `AGENTRQ_POSTGRES_ENABLED=true` and its DSN
+  (`AGENTRQ_POSTGRES_HOST`, `_USER`, `_PASSWORD`, `_DBNAME`, `_PORT`).
+  SQLite cannot run cluster mode: it is one instance's file.
+- **S3 for every store**: `AGENTRQ_ARTIFACTS_STORAGE`,
+  `AGENTRQ_SKILLS_STORAGE`, `AGENTRQ_PANO_STORAGE` and
+  `AGENTRQ_HOOKS_STORAGE` set to `s3`, plus `AGENTRQ_S3_ENDPOINT` and
+  `AGENTRQ_S3_BUCKET`. One instance reads what another wrote.
+- **`AGENTRQ_TRUSTED_PROXIES`** naming the cluster proxy's hosts. An
+  instance believes what the proxy tells it only from those addresses.
+- **SSL off** (`AGENTRQ_SSL_ENABLED=false`). TLS ends in front of the
+  instances. The auth cookie stays Secure: `app.cookieSecure`, left unset,
+  is on in cluster mode.
+- **Docker host networking** (`--network host`). An instance publishes its
+  own addresses for the proxy to reach, so it must see the host's.
+
+## Why it is not on /admin/config
+
+The `cluster` block, like `idgen`, `postgres` and `sqlite`, is read from env
+vars only and never stored. The stored config is shared by every instance,
+through the database. But each instance has its own id and its own
+addresses, so they cannot live there.
+
+`ssl` is a stored block. If it was ever turned on and saved, turn it off on
+/admin/config: the env var no longer overrides it.
+
+## Start-up refusals
+
+An instance in cluster mode that lacks something it needs does not start.
+Its log says why, in one of these messages. Some add detail after the text shown.
+
+| Message | What to fix |
+|---|---|
+| `cluster: postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true, SQLite cannot run cluster mode: it is one instance's file, and instances send each other events through Postgres` | Set `AGENTRQ_POSTGRES_ENABLED=true`. |
+| `cluster: postgres.dsn must be set: instances send each other events through Postgres` | Give the Postgres connection settings. |
+| `cluster: <store>.storage (AGENTRQ_<STORE>_STORAGE) must be s3` | Set that store to `s3`. `<store>` is `artifacts`, `skills`, `pano` or `hooks`. |
+| `cluster: <block>: ...` | A block cluster mode reads could not be read. The message names it, and why. Fix that block. |
+| `cluster: s3.endpoint and s3.bucket (AGENTRQ_S3_ENDPOINT, AGENTRQ_S3_BUCKET) must be set, for avatars and sign-in icons` | Set both. |
+| `cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least 32 bytes` | Use a longer secret, the same as the proxy's. |
+| `cluster: cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS) must be at least 32 bytes when set` | Fix it, or unset it when you are not rotating. |
+| `cluster: ssl.enabled (AGENTRQ_SSL_ENABLED, or /admin/config once stored) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates` | Turn SSL off, on /admin/config if it was saved there. |
+| `cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name the cluster proxy's addresses` | List the proxy's hosts. |
+| `cluster: cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR) must be the host:port the cluster proxy reaches this instance on, or :port to detect the host` | Set it to `host:port` or `:port`. |
+| `cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must be a host:port, or :port to detect the host` | Set it to `host:port` or `:port`. |
+| `cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use the public port` | Pick a port other than the server's own (`PORT`). |
+| `cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) "..." has no host: the internal listener never binds every interface` | The host could not be filled in. Give the full `host:port`. |
+| `cluster: listen on cluster.internalAddr: ...` | The internal address could not be bound: the port is taken, or the host is not this machine's. |
+| `cluster: the membership pool: ...` | The instance could not open its Postgres connection. Check the database is reachable. |
+| `cluster: idgen.node (MONOFLAKE_NODE) must be 1-1023, or unset to lease one` | Unset `MONOFLAKE_NODE`. |
+
+Two more come from Postgres itself:
+
+| Message | What to fix |
+|---|---|
+| `cluster: cluster mode needs Postgres 14 or later` | Upgrade Postgres. |
+| `cluster: another live instance uses the instance id` | Give each instance its own `AGENTRQ_INSTANCE_ID`, or leave it unset. |
+
+A port alone that cannot be completed also stops start-up, with a message
+that names the setting and why, such as Postgres being reached over
+loopback. Give that setting a full `host:port`.
+
+## Upgrading with it off
+
+Nothing changes. Cluster mode is off by default, and an upgrade does not
+turn it on. A server without `AGENTRQ_CLUSTER_ENABLED=true` runs as it did.
