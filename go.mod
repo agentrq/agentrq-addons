@@ -1,6 +1,6 @@
 module github.com/agentrq/agentrq-pro
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/agentrq/agentrq/backend v0.0.0
