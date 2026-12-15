@@ -770,6 +770,26 @@ func TestProjectLinkKindsAndProviders(t *testing.T) {
 	}
 }
 
+// A task's link shows the task's title, read from the task, when no title
+// is given; one whose id does not read stays as it is written.
+func TestProjectTaskLinkShowsItsTitle(t *testing.T) {
+	f := newFixture(t)
+	p := f.create(t, "P", "ongoing").Project
+	ref := projectentity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}
+	if err := f.db.Create(&coremodel.Task{ID: 77, UserID: alice, WorkspaceID: backend, Title: "Fix login", Status: "ongoing", CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for url, want := range map[string]string{
+		origin + "/workspaces/" + monoflake.ID(backend).String() + "/tasks/" + monoflake.ID(77).String(): "Fix login",
+		origin + "/workspaces/w/tasks/a-b": "a-b",
+	} {
+		l, err := f.c.AddLink(f.ctx, projectentity.AddProjectLinkRequest{Ref: ref, URL: url})
+		if err != nil || l.Title != want {
+			t.Errorf("%s: %q, %v; want %q", url, l.Title, err, want)
+		}
+	}
+}
+
 // A project's row counts its issues by status, its progress as completed of
 // all but the rejected ones, and shows three of the people working on it
 // with how many there are.

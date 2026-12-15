@@ -1483,3 +1483,27 @@ func TestProjectsOfAWorkspace(t *testing.T) {
 		}
 	})
 }
+
+// A project's task link shows the task's title while the team may read its
+// tasks, as an issue's does.
+func TestProjectLinksShowTheirTasksTitles(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r testRepo) {
+		projectSeed(t, db, "ENG")
+		ctx := context.Background()
+		p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
+		links := taskLinks(t, db)
+		for _, name := range []string{"fork", "hidden"} {
+			il := links[name]
+			l := projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: il.Kind, Provider: il.Provider, URL: il.URL, TargetID: il.TargetID,
+				KeyHash: il.KeyHash, Title: il.Title, UserID: pjAlice, CreatedAt: teamT0}
+			row, _, err := r.AddProjectLink(ctx, l, 0, coremodel.PanoDocShare{}, coremodel.TeamManagementActivity{}, teamT0)
+			if want := map[string]string{"fork": "fork", "hidden": il.Title}[name]; err != nil || row.Title != want {
+				t.Errorf("%s: %q, %v; want %q", name, row.Title, err, want)
+			}
+		}
+		rows, err := r.ListProjectLinks(ctx, p.ID, teamT0)
+		if err != nil || len(rows) != 2 || rows[0].Title != "fork" || rows[1].Title != links["hidden"].Title {
+			t.Errorf("listed %+v, %v", rows, err)
+		}
+	})
+}

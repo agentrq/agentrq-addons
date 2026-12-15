@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -514,4 +515,70 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// taskLinks seeds a task in each of Alice's workspaces, titled by it, and
+// returns, by that title, its link as stored with no title given: its id.
+func taskLinks(t *testing.T, db *gorm.DB) map[string]projectmodel.IssueLink {
+	t.Helper()
+	out := map[string]projectmodel.IssueLink{}
+	for name, ws := range map[string]int64{"shared": pjBackend, "fork": pjFork, "private": pjPrivate, "hidden": pjHidden, "archived": pjArchived} {
+		task := coremodel.Task{ID: testIDs(), UserID: pjAlice, WorkspaceID: ws, Title: name, Status: "ongoing", CreatedAt: teamT0, UpdatedAt: teamT0}
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+		id := monoflake.ID(task.ID).String()
+		url := "https://app.example/workspaces/" + monoflake.ID(ws).String() + "/tasks/" + id
+		out[name] = projectmodel.IssueLink{ID: testIDs(), Kind: projectmodel.LinkKindTask, Provider: projectmodel.LinkProviderAgentRQ, URL: url,
+			TargetID: task.ID, KeyHash: linkclass.KeyHash(url), Title: id, AddedByUserID: pjAlice}
+	}
+	return out
+}
+
+// sorted is titles in order, joined, as the links' order follows their ids.
+func sorted(titles []string) string {
+	s := slices.Clone(titles)
+	slices.Sort(s)
+	return strings.Join(s, ",")
+}
+
+// A task's link given no title shows the task's title while the team may
+// read its tasks, and the title it was stored with otherwise.
+func TestIssueLinksShowTheirTasksTitles(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		iss := g.issue(t, g.p.ID, "Tasks", nil)
+		links := taskLinks(t, g.db)
+		for _, name := range []string{"shared", "fork", "private", "hidden", "archived"} {
+			g.copyLinks(t, iss.ID, 0, links[name])
+		}
+		want := []string{"shared", "fork", monoflake.ID(links["private"].TargetID).String(), monoflake.ID(links["hidden"].TargetID).String(), monoflake.ID(links["archived"].TargetID).String()}
+		if got := sorted(g.shown(t, iss.ID)); got != sorted(want) {
+			t.Errorf("shown %v, want %v", got, sorted(want))
+		}
+		// Renamed, it shows its new title; gone, the stored one.
+		g.db.Model(&coremodel.Task{}).Where("id = ?", links["shared"].TargetID).Update("title", "renamed")
+		g.db.Where("id = ?", links["fork"].TargetID).Delete(&coremodel.Task{})
+		want[0], want[1] = "renamed", monoflake.ID(links["fork"].TargetID).String()
+		if got := sorted(g.shown(t, iss.ID)); got != sorted(want) {
+			t.Errorf("after a rename and a delete: shown %v, want %v", got, sorted(want))
+		}
+		// Added by hand, it shows it as it is added, with no title or its
+		// id; a title given stays.
+		other := g.issue(t, g.p.ID, "By hand", nil)
+		for i, tc := range []struct{ title, want string }{
+			{monoflake.ID(links["shared"].TargetID).String(), "renamed"},
+			{"", "renamed"},
+			{"Spike task", "Spike task"},
+		} {
+			l := links["shared"]
+			l.ID, l.IssueID, l.TeamID, l.KeyHash, l.Title = testIDs(), other.ID, 1, int64(i+1), tc.title
+			row, _, err := g.r.AddIssueLink(context.Background(), l, 0, coremodel.PanoDocShare{}, coremodel.TeamManagementActivity{}, teamT0)
+			if err != nil || row.Title != tc.want {
+				t.Errorf("added by hand as %q: %q, %v; want %q", tc.title, row.Title, err, tc.want)
+			}
+		}
+		if got := sorted(g.shown(t, other.ID)); got != "Spike task,renamed,renamed" {
+			t.Errorf("by hand, shown %v", got)
+		}
+	})
 }
