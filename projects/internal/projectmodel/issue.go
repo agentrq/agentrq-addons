@@ -210,31 +210,9 @@ type TeamKey struct {
 // transaction that creates the task and gone with its unlink. AgentRQ's
 // tasks table knows nothing of issues.
 type IssueTask struct {
-	TaskID    int64         `gorm:"primaryKey;autoIncrement:false"`
-	IssueID   int64         `gorm:"not null;index:idx_addon_projects_issue_tasks_issue_id"`
-	Role      IssueTaskRole `gorm:"type:smallint;not null;default:0"`
+	TaskID    int64 `gorm:"primaryKey;autoIncrement:false"`
+	IssueID   int64 `gorm:"not null;index:idx_addon_projects_issue_tasks_issue_id"`
 	CreatedAt time.Time
-}
-
-// IssueTaskRole is the step a task takes on its issue. Build is 0, so every
-// task stored before roles reads as the build it was. Appended, never
-// renumbered.
-type IssueTaskRole uint8
-
-const (
-	IssueTaskRoleBuild IssueTaskRole = iota
-	IssueTaskRoleReview
-	IssueTaskRoleFix
-)
-
-func (r IssueTaskRole) String() string {
-	switch r {
-	case IssueTaskRoleReview:
-		return "review"
-	case IssueTaskRoleFix:
-		return "fix"
-	}
-	return "build"
 }
 
 // IssueLinkSource is how a link reached an issue. Appended, never

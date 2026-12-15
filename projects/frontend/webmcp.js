@@ -46,7 +46,7 @@ export function projectTools(kit) {
 
   // The fields of an issue a create or an update sends; one left out is left as it is.
   const ISSUE_FIELDS = ['title', 'description', 'status', 'priority', 'projectId', 'milestoneId', 'parentId', 'assigneeUserId', 'dueDate', 'sortOrder']
-  const WORK_FIELDS = ['workspaceId', 'assignee', 'chosenAgent', 'chosenModel', 'chosenEffort', 'allowAllCommands', 'clearContext', 'title', 'body', 'role', 'instructions']
+  const WORK_FIELDS = ['workspaceId', 'assignee', 'chosenAgent', 'chosenModel', 'chosenEffort', 'allowAllCommands', 'clearContext', 'title', 'body']
 
   const TEAM_ISSUE_WRITES = (api) => ({
     create: (input) => api.createIssue(input.teamId, pick(input, ISSUE_FIELDS)),
@@ -206,8 +206,8 @@ export function projectTools(kit) {
           'Change a team\'s issues; any member may. action: create (projectId, title; description, status, priority, milestoneId, ' +
           'parentId, assigneeUserId, dueDate), update (issueId, version, the fields to change; "" clears an ID or the due date; the ' +
           'status is refused while a task is open on it), delete (issueId, version), workOn (issueId, workspaceId: one of yours; ' +
-          'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body, role, instructions: starts a ' +
-          'task on it there, one open task at a time; a review or a fix is another task on the same issue), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
+          'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body: starts a task on it there, one ' +
+          'open task at a time), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
           'removeLink (issueId, linkId: it stays removed when its tasks mention it again), addBlocker (issueId, blockerId: an ID ' +
           'or PLT-3 it waits on; 422 naming the path if it closes a loop), removeBlocker (issueId, blockerId). An old version is 409, ' +
           'conflict: true: read again. Creating, and an issue\'s links or blockers past a cap, are refused with 429.',
@@ -222,7 +222,7 @@ export function projectTools(kit) {
           status: str('backlog, notstarted, ongoing, blocked, completed or rejected.'),
           priority: str('none, urgent, high, medium or low.'),
           milestoneId: str('A milestone of its project; "" for none.'),
-          parentId: str('A top-level issue of the same project, by ID or identifier like PLT-3; "" for none.'),
+          parentId: str('A top-level issue of the same project; "" for none.'),
           assigneeUserId: str('A member\'s user ID; "" for none.'),
           dueDate: str('A day, "2027-01-15"; "" for none.'),
           sortOrder: { type: 'number', description: 'Its place in its status\'s column, lowest first.' },
@@ -233,9 +233,7 @@ export function projectTools(kit) {
           chosenEffort: str('For workOn: its reasoning level.'),
           allowAllCommands: { type: 'boolean', description: 'For workOn.' },
           clearContext: { type: 'boolean', description: 'For workOn.' },
-          body: str('For workOn: the task\'s body after its role line and instructions; the issue\'s by default.'),
-          role: str('For workOn: build (the default), review or fix, the step the task takes on the issue.'),
-          instructions: str('For workOn: Markdown of at most 16 KiB, after the role line at the top of the body.'),
+          body: str('For workOn: the task\'s body.'),
           taskId: str('For unlinkTask: a task worked on it.'),
           docId: str('For addLink: a Pano doc\'s ID.'),
           url: str('For addLink: an http or https URL.'),

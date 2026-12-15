@@ -8,7 +8,6 @@
  */
 
 import { CHANGED_ELSEWHERE, workspaceCandidates } from './useProjects';
-import { forkShortName } from '../../../agentrq/frontend/src/composables/useWorkspaceForks';
 import { PEOPLE, agentLabel, isOpenTask, issueRowOf, issueStatusLabel, priorityLabel, sortBlockers } from '../utils/projects';
 
 /** One sentence on what an issue is, for a project that has none yet. */
@@ -130,58 +129,20 @@ export function historyWho(a, workspaces = {}, triggered = false) {
 /**
  * The workspaces Work on it offers, yours alone: those on the project first
  * ("on this project"), then your others shared with the team with tasks
- * visible, which picking adds to the project. Each is followed by your forks
- * of it, `fork` set: a fork works on its parent's share, so it is on the
- * project when its parent is, and picking it adds its parent otherwise.
- * `teamWorkspaces` is the team store's list, `onProject` the project's
- * workspaces.
+ * visible, which picking adds to the project. `teamWorkspaces` is the team
+ * store's list, `onProject` the project's workspaces.
  */
 export function workChoices(teamWorkspaces = [], me = '', onProject = []) {
   const mapped = onProject.filter((w) => String(w.owner?.userId) === String(me))
     .map((w) => ({ id: String(w.workspaceId), name: w.name, mapped: true }));
   const others = workspaceCandidates(teamWorkspaces, me, onProject).map((w) => ({ id: String(w.id), name: w.name, mapped: false }));
-  const forksOf = (parent) => teamWorkspaces.filter((w) => w.forkOfId && String(w.forkOfId) === parent.id && String(w.owner?.userId) === String(me))
-    .map((w) => ({ id: String(w.id), name: w.name, label: forkShortName(w, parent), fork: true, parentName: parent.name, mapped: parent.mapped }));
-  return [...mapped, ...others].flatMap((p) => [p, ...forksOf(p)]);
-}
-
-/** The steps a task takes on an issue, as Work on it offers them. */
-export const ISSUE_TASK_ROLES = [
-  { value: 'build', label: 'Build', test: 'work-role-build' },
-  { value: 'review', label: 'Review', test: 'work-role-review' },
-  { value: 'fix', label: 'Fix', test: 'work-role-fix' },
-];
-
-/** A role's name on a chip; a task stored before roles is a build. */
-export const roleLabel = (role) => (ISSUE_TASK_ROLES.find((r) => r.value === role) || ISSUE_TASK_ROLES[0]).label;
-
-/**
- * The line a task's body opens with, one a role: the server writes the same
- * (roleLines in the issue controller).
- */
-export function roleLine(role) {
-  return {
-    review: 'Role: review. Review the work already done on this issue, its pull request and the tasks before this one; don\'t redo it.',
-    fix: 'Role: fix. Fix what the review of this issue found.',
-  }[role] || 'Role: build. Do the work this issue describes.';
-}
-
-/** The most bytes of instructions a task takes, as the server counts them. */
-export const MAX_INSTRUCTIONS = 16 * 1024;
-
-/**
- * The title a task starts with: the identifier and title, with its role in
- * front for a review or a fix, cut to a task's 255 characters at the end.
- */
-export function workTitle(issue, role = 'build') {
-  const prefix = role === 'build' ? '' : `${roleLabel(role)} `;
-  return [...`${prefix}${issue.identifier} ${issue.title}`].slice(0, 255).join('');
+  return [...mapped, ...others];
 }
 
 /**
- * The body a task working on an issue starts from, after its role line and
- * instructions, as the server writes it when none is sent: the identifier
- * and title, a link to the issue's page, and its description.
+ * The body a task working on an issue starts from, as the server writes it
+ * when none is sent: the identifier and title, a link to the issue's page,
+ * and its description.
  */
 export function workBody(issue, link) {
   const description = (issue.description || '').trim();

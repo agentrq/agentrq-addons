@@ -90,7 +90,7 @@ type (
 		Priority    string `json:"priority,omitempty" jsonschema:"Comma-separated: none, urgent, high, medium, low"`
 		Assignee    string `json:"assignee,omitempty" jsonschema:"me, unassigned, or a member's user id"`
 		WorkedBy    string `json:"workedBy,omitempty" jsonschema:"me, or a member's user id: one of their tasks worked on it"`
-		ParentID    string `json:"parentId,omitempty" jsonschema:"An issue's id or identifier like ENG-15 for its sub-issues, or none for top-level issues only"`
+		ParentID    string `json:"parentId,omitempty" jsonschema:"An issue's id for its sub-issues, or none for top-level issues only"`
 		Blocked     *bool  `json:"blocked,omitempty" jsonschema:"true: issues blocked by an open issue; false: issues blocked by none"`
 		Limit       int    `json:"limit,omitempty" jsonschema:"At most this many, 20 by default and 50 at most"`
 		Cursor      string `json:"cursor,omitempty" jsonschema:"nextCursor of the page before"`
@@ -111,7 +111,7 @@ type (
 		Status         *string `json:"status,omitempty" jsonschema:"backlog (the default), notstarted, ongoing, blocked, completed or rejected"`
 		Priority       *string `json:"priority,omitempty" jsonschema:"none (the default), urgent, high, medium or low"`
 		MilestoneID    *string `json:"milestoneId,omitempty" jsonschema:"One of the project's milestones"`
-		ParentID       *string `json:"parentId,omitempty" jsonschema:"A top-level issue of the same project, by id or identifier like ENG-15, making this one its sub-issue"`
+		ParentID       *string `json:"parentId,omitempty" jsonschema:"A top-level issue of the same project, making this one its sub-issue"`
 		AssigneeUserID *string `json:"assigneeUserId,omitempty" jsonschema:"A team member's user id"`
 		DueDate        *string `json:"dueDate,omitempty" jsonschema:"A day: 2027-01-15"`
 	}
@@ -128,7 +128,7 @@ type (
 	// IssuePlanEdit is the fields an update changes after the project.
 	IssuePlanEdit struct {
 		MilestoneID    *string `json:"milestoneId,omitempty" jsonschema:"One of its project's milestones; empty clears it"`
-		ParentID       *string `json:"parentId,omitempty" jsonschema:"A top-level issue of the same project, by id or identifier like ENG-15; empty makes it top level"`
+		ParentID       *string `json:"parentId,omitempty" jsonschema:"A top-level issue of the same project; empty makes it top level"`
 		AssigneeUserID *string `json:"assigneeUserId,omitempty" jsonschema:"A team member's user id; empty clears it"`
 		DueDate        *string `json:"dueDate,omitempty" jsonschema:"A day: 2027-01-15; empty clears it"`
 	}
@@ -138,9 +138,9 @@ var (
 	// ErrLeadID is a lead that is not a user id.
 	ErrLeadID = errors.New("leadUserId is not a user id")
 	// ErrIssueIDs is an issue field that is not an id.
-	ErrIssueIDs = errors.New("projectId, milestoneId and assigneeUserId are ids, parentId an id or an identifier like ENG-15, or empty to clear one")
+	ErrIssueIDs = errors.New("projectId, milestoneId, parentId and assigneeUserId are ids, or empty to clear one")
 	// ErrIssueFilter is a search filter that does not parse.
-	ErrIssueFilter = errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue's id or identifier or none, blocked true or false")
+	ErrIssueFilter = errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none, blocked true or false")
 	// ErrArchivedIssues is a search of an archived project's issues.
 	ErrArchivedIssues = errors.New("search never lists the issues of an archived project: get one by its id or identifier")
 )
