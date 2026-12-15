@@ -59,19 +59,19 @@
       <div class="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <div>
           <span :class="LABEL" class="mb-1.5">Status</span>
-          <PropertyMenu v-model="status" :options="STATUSES" field aria-label="Status" data-test="project-status">
+          <PropertyMenu v-model="status" :options="STATUSES" field filterable search-label="Search statuses" aria-label="Status" data-test="project-status">
             <template #icon="{ option }"><StatusIcon v-if="option" :status="option.value" /></template>
           </PropertyMenu>
         </div>
         <div>
           <span :class="LABEL" class="mb-1.5">Priority</span>
-          <PropertyMenu v-model="priority" :options="PRIORITIES" field aria-label="Priority" data-test="project-priority">
+          <PropertyMenu v-model="priority" :options="PRIORITIES" field filterable search-label="Search priorities" aria-label="Priority" data-test="project-priority">
             <template #icon="{ option }"><PriorityIcon v-if="option" :priority="option.value" /></template>
           </PropertyMenu>
         </div>
         <div class="col-span-2 lg:col-span-1">
           <span :class="LABEL" class="mb-1.5">Lead</span>
-          <PropertyMenu v-model="lead" :options="leads" field aria-label="Lead" placeholder="No lead" data-test="project-lead">
+          <PropertyMenu v-model="lead" :options="leads" field filterable search-label="Search members" aria-label="Lead" placeholder="No lead" data-test="project-lead">
             <template #icon="{ option }"><OwnerAvatar v-if="option?.owner" :owner="option.owner" size="sm" /></template>
           </PropertyMenu>
         </div>

@@ -87,7 +87,7 @@ vi.mock('../components/projects/LinkGroups.vue', () => standIn('LinkGroups', ['l
 }));
 // A menu draws its icon slot for no option and for each option, as the real
 // one does for its button and its list.
-vi.mock('../components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder'], {
+vi.mock('../components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder', 'filterable', 'searchLabel'], {
   keyOf: (p) => `menu:${p.ariaLabel}`,
   draw: (p, slots, hh) => [
     hh('span', { 'data-test': 'menu-value' }, String(p.modelValue)),
@@ -540,6 +540,7 @@ describe('TeamProjectView', () => {
     expect(stub('menu:Status').props.modelValue).toBe('ongoing');
     expect(stub('menu:Priority').props.modelValue).toBe('high');
     expect(stub('menu:Lead').props.modelValue).toBe('u1');
+    expect(['Status', 'Priority', 'Lead'].map((m) => stub(`menu:${m}`).props.filterable !== undefined && stub(`menu:${m}`).props.searchLabel)).toEqual(['Search statuses', 'Search priorities', 'Search members']);
     expect(stub('menu:Lead').props.options.map((o) => o.label)).toEqual(['No lead', 'Alice', 'Bob']);
     // A teammate is shown by their face in the Lead menu; No lead by nothing.
     const leadOptions = $$('[data-test="project-lead-menu"] [data-test="menu-option"]');

@@ -78,7 +78,7 @@ vi.mock('../components/projects/IssueBlockers.vue', () => standIn('IssueBlockers
     p.list.map((b) => hh('a', { href: `#${b.identifier}`, 'data-test': 'blocker-row' }, b.identifier)))],
 }));
 vi.mock('../components/projects/NewIssueModal.vue', () => standIn('NewIssueModal', ['show', 'teamId', 'projectId', 'parentId', 'members']));
-vi.mock('../components/projects/EditIssueModal.vue', () => standIn('EditIssueModal', ['show', 'teamId', 'issue']));
+vi.mock('../components/projects/EditIssueModal.vue', () => standIn('EditIssueModal', ['show', 'teamId', 'issue', 'focus']));
 vi.mock('../../../agentrq/frontend/src/components/DeleteModal.vue', () => standIn('DeleteModal', ['show', 'title', 'message', 'confirmLabel'], {
   keyOf: (p) => `delete:${p.title}`,
 }));
@@ -86,7 +86,7 @@ vi.mock('../components/projects/LinkGroups.vue', () => standIn('LinkGroups', ['l
 vi.mock('../components/projects/AddLinkModal.vue', () => standIn('AddLinkModal', ['show', 'teamId', 'issueId', 'links']));
 // A menu draws its icon slot for no option and for each option, as the real
 // one does for its button and its list.
-vi.mock('../components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder', 'disabled', 'reason', 'lockedTip', 'fullTitle'], {
+vi.mock('../components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder', 'disabled', 'reason', 'lockedTip', 'fullTitle', 'filterable', 'searchLabel'], {
   keyOf: (p) => `menu:${p.ariaLabel}`,
   draw: (p, slots, hh) => [
     slots.icon?.({ option: null }),
@@ -348,6 +348,10 @@ describe('TeamIssueView', () => {
     expect(stub('menu:Parent').props.options.map((o) => o.value)).toEqual(['', 'i9']);
     // A parent's title can be long: cut short, whole in its tooltip.
     expect(stub('menu:Parent').props.fullTitle).toBe(true);
+    // Every property can be searched.
+    expect(Object.fromEntries(['Status', 'Priority', 'Assignee', 'Milestone', 'Project', 'Parent'].map((m) => [m, stub(`menu:${m}`).props.filterable !== undefined && stub(`menu:${m}`).props.searchLabel]))).toEqual({
+      Status: 'Search statuses', Priority: 'Search priorities', Assignee: 'Search members', Milestone: 'Search milestones', Project: 'Search projects', Parent: 'Search issues',
+    });
     expect(stub('menu:Status').props.fullTitle).toBeUndefined();
     // With sub-issues of its own, it can't become one.
     expect(stub('menu:Parent').props.disabled).toBe(true);
@@ -433,6 +437,7 @@ describe('TeamIssueView', () => {
 
     await click($('[data-test="issue-describe"]'));
     expect(stub('EditIssueModal').props.show).toBe(true);
+    expect(stub('EditIssueModal').props.focus).toBe('description');
     await emit('EditIssueModal', 'close');
     expect(stub('EditIssueModal').props.show).toBe(false);
   });
@@ -580,11 +585,31 @@ describe('TeamIssueView', () => {
     hover(edit);
     await click(edit);
     expect(stub('EditIssueModal').props.show).toBe(true);
+    expect(stub('EditIssueModal').props.focus).toBe('title');
     expect(stub('EditIssueModal').props.issue.version).toBe(3);
     await emit('EditIssueModal', 'saved', { ...ISSUE, title: 'Fix the sync', description: 'Now *slow*.', version: 4 });
     expect(stub('EditIssueModal').props.show).toBe(false);
     expect(text($('[data-test="issue-heading"]'))).toBe('Fix the sync');
     expect($('[data-test="issue-description"] em').textContent).toBe('slow');
+  });
+
+  it('edits the description it is clicked on, but not through a link in it or a selection', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, description: 'See [the log](https://example.test/log) and `code`.' } }));
+    await mount();
+    const words = $('[data-test="issue-description"]');
+    expect(words.className).toContain('cursor-text');
+    const link = words.querySelector('a');
+    link.addEventListener('click', (e) => e.preventDefault());
+    await click(link);
+    expect(stub('EditIssueModal').props.show).toBe(false);
+    const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'the log' });
+    await click(words.querySelector('code'));
+    expect(stub('EditIssueModal').props.show).toBe(false);
+    selection.mockReturnValue(null);
+    await click(words.querySelector('code'));
+    expect(stub('EditIssueModal').props.show).toBe(true);
+    expect(stub('EditIssueModal').props.focus).toBe('description');
+    selection.mockRestore();
   });
 
   it('Work on it starts a task, says where, and shows it at once', async () => {

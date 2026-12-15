@@ -487,6 +487,57 @@ describe('PropertyMenu', () => {
     expect(none.$('[data-test=property-value]').title).toBe('Unassigned');
   });
 
+  it('narrows its own choices as a filterable menu is searched, keeping the value\'s label', async () => {
+    const r = mount(PropertyMenu, {
+      modelValue: 'i1',
+      options: [{ value: '', label: 'No parent' }, { value: 'i1', prefix: 'PLT-1', label: 'Login' }, { value: 'i2', prefix: 'PLT-2', label: 'Logout' }, { value: 'i3', label: 'Docs' }],
+      filterable: true, searchLabel: 'Search issues', ariaLabel: 'Parent',
+    });
+    trigger(r).click();
+    await nextTick();
+    await nextTick();
+    const field = r.$('[data-test=property-search]');
+    expect(document.activeElement).toBe(field);
+    expect(field.placeholder).toBe('Search issues');
+    expect(r.$('[data-test=property-options]').className).toContain('w-72');
+    const labels = () => options(r).map((o) => o.querySelector('[data-test=property-option-label]').textContent.trim());
+    expect(labels()).toEqual(['No parent', 'Login', 'Logout', 'Docs']);
+    const search = async (q) => {
+      field.value = q;
+      field.dispatchEvent(new Event('input'));
+      await nextTick();
+      await nextTick();
+    };
+    // By label, any case, and by the prefix too; the value keeps its label.
+    await search('LOG');
+    expect(labels()).toEqual(['Login', 'Logout']);
+    expect(r.$('[data-test=property-value]').textContent).toBe('Login');
+    expect(field.getAttribute('aria-activedescendant')).toBe(options(r)[0].id);
+    await search('plt-2');
+    expect(labels()).toEqual(['Logout']);
+    // A space types, and leaves the menu open.
+    expect(key(field, ' ').defaultPrevented).toBe(false);
+    await search('  ');
+    expect(labels()).toEqual(['No parent', 'Login', 'Logout', 'Docs']);
+    await search('zz');
+    expect(labels()).toEqual([]);
+    expect(r.$('[data-test=property-empty]').textContent.trim()).toBe('No match');
+    // Nothing to pick: Enter keeps what was typed.
+    key(field, 'Enter');
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).not.toBeNull();
+    await search('do');
+    key(field, 'Enter');
+    await nextTick();
+    expect(r.state.changes).toEqual(['i3']);
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    // Opened again, the search starts empty.
+    trigger(r).click();
+    await nextTick();
+    expect(r.$('[data-test=property-search]').value).toBe('');
+    expect(labels()).toHaveLength(4);
+  });
+
   it('takes number values, and stops listening once gone', async () => {
     const spy = vi.spyOn(document, 'removeEventListener');
     const r = mount(PropertyMenu, { modelValue: 2, options: [{ value: 1, label: 'One' }, { value: 2, label: 'Two' }] });

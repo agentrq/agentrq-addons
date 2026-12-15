@@ -14,6 +14,8 @@
      `searchable` puts a search field over the choices, which takes the
      focus and the typing: the page answers its `search` with new options
      (an issue picker searching the team). Space then types; Enter picks.
+     `filterable` is the same field over options the page already holds:
+     what is typed narrows them by name here, and the value keeps its label.
 
      Disabled, it stays focusable and readable, never opens, and says why:
      `reason` under it ("Follows its 2 tasks"), `lockedTip` in its tooltip.
@@ -37,14 +39,14 @@
       <svg v-else-if="field" class="ml-auto w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
     </button>
     <p v-if="reason" :id="reasonId" class="mt-0.5 text-[11px] leading-4 text-gray-400 dark:text-zinc-500" data-test="property-reason">{{ reason }}</p>
-    <div v-if="open" ref="panel" :class="searchable ? 'w-72' : 'w-52'" data-test="property-options"
+    <div v-if="open" ref="panel" :class="searching ? 'w-72' : 'w-52'" data-test="property-options"
          class="fixed top-0 left-0 z-[130] flex flex-col max-w-[calc(100vw-1rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
-      <input v-if="searchable" ref="searchField" v-model="query" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
+      <input v-if="searching" ref="searchField" v-model="query" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
              :aria-label="searchLabel" :aria-controls="listId" :aria-activedescendant="active >= 0 ? optionId(active) : null"
              :placeholder="searchLabel" autocomplete="off" spellcheck="false" data-test="property-search"
              class="shrink-0 w-full mb-1 px-2 h-8 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
       <ul ref="list" :id="listId" role="listbox" :aria-label="ariaLabel || null" class="min-h-0 max-h-64 overflow-y-auto custom-scrollbar">
-        <li v-for="(opt, i) in options" :id="optionId(i)" :key="String(opt.value)" role="option" :aria-selected="opt.value === modelValue ? 'true' : 'false'"
+        <li v-for="(opt, i) in shown" :id="optionId(i)" :key="String(opt.value)" role="option" :aria-selected="opt.value === modelValue ? 'true' : 'false'"
             @mousedown.prevent="pick(opt)" @mousemove="active = i" data-test="property-option"
             :class="i === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
             class="flex items-center gap-2 h-8 px-2 rounded-md text-xs text-gray-800 dark:text-zinc-100 cursor-pointer select-none min-w-0">
@@ -56,7 +58,7 @@
           <span class="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :class="opt.value === modelValue ? 'font-semibold' : 'font-medium'" @mouseenter="titleIfCut($event, opt.label)" data-test="property-option-label">{{ opt.label }}</span>
           <svg v-if="opt.value === modelValue" class="w-3.5 h-3.5 shrink-0 text-gray-900 dark:text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true" data-test="property-check"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
         </li>
-        <li v-if="searchable && !options.length" role="presentation" class="px-2 py-1.5 text-xs text-gray-400 dark:text-zinc-500" data-test="property-empty">{{ emptyText }}</li>
+        <li v-if="searching && !shown.length" role="presentation" class="px-2 py-1.5 text-xs text-gray-400 dark:text-zinc-500" data-test="property-empty">{{ emptyText }}</li>
       </ul>
     </div>
   </div>
@@ -85,6 +87,8 @@ const props = defineProps({
   // A search field over the choices; the page answers `search` with new options.
   searchable: Boolean,
   searchLabel: { type: String, default: 'Search' },
+  // A search field that narrows these options by label (and prefix), here.
+  filterable: Boolean,
   // What a searchable menu with no choices says.
   emptyText: { type: String, default: 'No match' },
   // The value's whole label in its tooltip, for one long enough to be cut
@@ -113,6 +117,13 @@ const open = ref(false);
 const active = ref(-1);
 const query = ref('');
 const selected = computed(() => props.options.find((o) => o.value === props.modelValue) || null);
+const searching = computed(() => props.searchable || props.filterable);
+// The options listed: all of them, or a filterable menu's matches.
+const shown = computed(() => {
+  const q = query.value.trim().toLocaleLowerCase();
+  if (!props.filterable || !q) return props.options;
+  return props.options.filter((o) => `${o.prefix || ''} ${o.label}`.toLocaleLowerCase().includes(q));
+});
 // Placed before the watchers below, so the list has its height by the time
 // they focus the search or scroll the list.
 const { place } = useAnchoredMenu({ open, trigger, menu: panel, away: () => close(false), align: () => props.align });
@@ -165,11 +176,11 @@ function onKeydown(e) {
     }
     return;
   }
-  const n = props.options.length;
+  const n = shown.value.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
     active.value = stepIndex(active.value, e.key === 'ArrowDown' ? 1 : -1, n);
-  } else if (props.searchable && (e.key === ' ' || e.key === 'Home' || e.key === 'End' || isTypeaheadKey(e))) {
+  } else if (searching.value && (e.key === ' ' || e.key === 'Home' || e.key === 'End' || isTypeaheadKey(e))) {
     // The search field's: a space, the caret's keys and the letters type.
   } else if (e.key === 'Home' || e.key === 'End') {
     e.preventDefault();
@@ -177,9 +188,9 @@ function onKeydown(e) {
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
     spaceUp = e.key === ' ';
-    if (props.options[active.value]) pick(props.options[active.value]);
+    if (shown.value[active.value]) pick(shown.value[active.value]);
     // A search with nothing to pick yet keeps what was typed.
-    else if (!props.searchable) close();
+    else if (!searching.value) close();
   } else if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -195,16 +206,16 @@ function onKeydown(e) {
 // A searchable menu: its field takes the focus as it opens, and what is
 // typed asks the page for choices, the first of them active.
 watch(open, (now) => {
-  if (now && props.searchable) searchField.value.focus({ preventScroll: true });
+  if (now && searching.value) searchField.value.focus({ preventScroll: true });
 }, { flush: 'post' });
 watch(query, (q) => {
   if (open.value) emit('search', q);
 });
-watch(() => props.options, (opts) => {
-  if (open.value && props.searchable) active.value = opts.length ? 0 : -1;
+watch(shown, (opts) => {
+  if (open.value && searching.value) active.value = opts.length ? 0 : -1;
 });
 // New choices change the menu's height, and one opened upward moves with it.
-watch(() => props.options, () => {
+watch(shown, () => {
   if (open.value) place();
 }, { flush: 'post' });
 
