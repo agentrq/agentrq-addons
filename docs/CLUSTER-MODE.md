@@ -11,9 +11,9 @@ what each instance needs to start in cluster mode.
 It is off by default. Off, none of it runs.
 
 > **Turn it on only once the cluster proxy is in front of the instances.**
-> In cluster mode an instance refuses an agentrqd connection made to it
-> directly, and it gets no TLS certificates of its own. Without the proxy,
-> machines cannot connect and browsers get no HTTPS.
+> In cluster mode an instance gets no TLS certificates of its own, and
+> refuses an agentrqd connection that does not name its account. Without the
+> proxy, nothing serves HTTPS.
 
 ## Env vars
 
@@ -27,11 +27,15 @@ Set these on every instance.
 | `AGENTRQ_CLUSTER_UPSTREAM_ADDR` | The `host:port` the proxy sends this instance's public traffic to. |
 | `AGENTRQ_CLUSTER_INTERNAL_ADDR` | A private `host:port` for the proxy's calls to `/internal/v1/*`. Never the public port, and never reachable from outside. |
 | `AGENTRQ_INSTANCE_ID` | Optional. The instance's name. Unset, it is `node-<node>`, from the node number it holds. Two live instances never share one. |
-| `MONOFLAKE_NODE` | Leave it unset. Each instance then leases a free node number (1-1023) from Postgres, and every host runs the same config. |
+| `MONOFLAKE_NODE` | Best left unset. Each instance then leases a free node number (1-1023) from Postgres, and every host runs the same config. A set number (1-1023) works too, and is refused while another live instance holds it. |
 
 Either address may be a port alone, such as `:8080`. The host is then found
 at start-up: the address this instance reaches Postgres from. Give the full
 `host:port` when that is loopback, as when Postgres runs on the same host.
+
+An instance that loses its node lease, or cannot renew it for 25 s, stops
+and exits, since another instance may then hold its number. Run instances
+with a restart policy, such as `--restart unless-stopped`.
 
 ```sh
 PORT=2026
@@ -71,8 +75,8 @@ AGENTRQ_SSL_ENABLED=false
 - **`AGENTRQ_TRUSTED_PROXIES`** naming the cluster proxy's hosts. An
   instance believes what the proxy tells it only from those addresses.
 - **SSL off** (`AGENTRQ_SSL_ENABLED=false`). TLS ends in front of the
-  instances. The auth cookie stays Secure: `app.cookieSecure`, left unset,
-  is on in cluster mode.
+  instances. The auth cookie stays Secure: `app.cookieSecure`
+  (`AGENTRQ_COOKIE_SECURE`), left unset, is on in cluster mode.
 - **Docker host networking** (`--network host`). An instance publishes its
   own addresses for the proxy to reach, so it must see the host's.
 
@@ -108,14 +112,24 @@ Its log says why, in one of these messages. Some add detail after the text shown
 | `cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) "..." has no host: the internal listener never binds every interface` | The host could not be filled in. Give the full `host:port`. |
 | `cluster: listen on cluster.internalAddr: ...` | The internal address could not be bound: the port is taken, or the host is not this machine's. |
 | `cluster: the membership pool: ...` | The instance could not open its Postgres connection. Check the database is reachable. |
-| `cluster: idgen.node (MONOFLAKE_NODE) must be 1-1023, or unset to lease one` | Unset `MONOFLAKE_NODE`. |
+| `cluster: idgen.node (MONOFLAKE_NODE) must be 1-1023, or unset to lease one` | Set it to 1-1023, or unset it. |
+| `cluster: no node number is free: all of 1-1023 are held, pinned by a configured idgen.node, or released within the quarantine. Stop an instance, or wait for a released number` | Stop an instance, or wait for a released number. |
+| `cluster: name this host for its node lease: set cluster.instanceId (AGENTRQ_INSTANCE_ID)` | Set `AGENTRQ_INSTANCE_ID`. |
+
+With `MONOFLAKE_NODE` set, three more:
+
+| Message | What to fix |
+|---|---|
+| `cluster: idgen.node (MONOFLAKE_NODE) is held by a live instance: give every instance its own number, or leave it unset to lease one` | Give every instance its own number, or unset it. |
+| `cluster: idgen.node (MONOFLAKE_NODE) was held by another instance until recently: give this instance another number, or leave it unset to lease one` | Give this instance another number, or unset it. |
+| `cluster: idgen.node (MONOFLAKE_NODE) is held by another live instance with this instance's name: give each instance on this host its own cluster.instanceId (AGENTRQ_INSTANCE_ID)` | Give each instance on this host its own `AGENTRQ_INSTANCE_ID`. |
 
 Two more come from Postgres itself:
 
 | Message | What to fix |
 |---|---|
 | `cluster: cluster mode needs Postgres 14 or later` | Upgrade Postgres. |
-| `cluster: another live instance uses the instance id` | Give each instance its own `AGENTRQ_INSTANCE_ID`, or leave it unset. |
+| `cluster: another live instance uses the instance id` | Give every instance its own `MONOFLAKE_NODE` (or leave it unset to lease one), and its own `AGENTRQ_INSTANCE_ID` if one is set. An unset id is `node-<node>`. |
 
 A port alone that cannot be completed also stops start-up, with a message
 that names the setting and why, such as Postgres being reached over
