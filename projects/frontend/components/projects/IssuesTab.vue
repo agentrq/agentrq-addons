@@ -47,6 +47,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import LoadingState from '../../../../agentrq/frontend/src/components/LoadingState.vue';
 import PageActionButton from '../../../../agentrq/frontend/src/components/PageActionButton.vue';
 import IssueBoard from './IssueBoard.vue';
@@ -82,7 +83,13 @@ const stored = (() => {
 const view = ref(['board', 'milestones'].includes(stored) ? stored : 'list');
 const who = ref('');
 const priority = ref('');
-const milestone = ref('');
+// In the address, so the overview's milestone rows can open the tab on one.
+const route = useRoute();
+const router = useRouter();
+const milestone = computed({
+  get: () => (typeof route.query.milestone === 'string' ? route.query.milestone : ''),
+  set: (v) => router.replace({ query: { ...route.query, milestone: v || undefined } }),
+});
 const blocked = ref('');
 const query = ref('');
 const issues = ref([]);

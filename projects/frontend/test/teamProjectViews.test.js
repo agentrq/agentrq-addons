@@ -552,7 +552,8 @@ describe('TeamProjectView', () => {
 
     expect(text($('[data-test="project-milestones"] h2'))).toBe('Milestones 3');
     const rows = $$('[data-test="milestone-row"]');
-    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Edit milestone Alpha', 'Edit milestone Beta', 'Edit milestone GA']);
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Issues of milestone Alpha', 'Issues of milestone Beta', 'Issues of milestone GA']);
+    expect($$('[data-test="milestone-edit"]').map((b) => b.getAttribute('aria-label'))).toEqual(['Edit milestone Alpha', 'Edit milestone Beta', 'Edit milestone GA']);
     // A milestone all done is a filled pennant, gray, and #aec477 in dark as the meter.
     const flag = (r) => r.querySelector('[data-test=milestone-flag]');
     expect(rows[0].querySelector('[data-mark=milestone]').getAttribute('class')).toContain('dark:text-[#aec477]');
@@ -795,16 +796,23 @@ describe('TeamProjectView', () => {
     expect(stub('MilestoneModal').props.show).toBe(false);
     expect(text($('[data-test="project-milestones"] h2'))).toBe('Milestones 4');
 
-    await click($$('[data-test="milestone-row"]')[1]);
+    const pencil = $$('[data-test="milestone-edit"]')[1];
+    pencil.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(useTooltipStore().text).toBe('Edit milestone');
+    pencil.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(useTooltipStore().visible).toBe(false);
+    await click(pencil);
     expect(stub('MilestoneModal').props.milestone.id).toBe('m2');
+    // The pencil edits; it does not open the milestone's issues.
+    expect(router.currentRoute.value.query).toEqual({});
     await emit('MilestoneModal', 'saved', { id: 'm2', name: 'Beta 2' });
-    expect($$('[data-test="milestone-row"]').map((r) => r.getAttribute('aria-label'))).toEqual([
+    expect($$('[data-test="milestone-edit"]').map((r) => r.getAttribute('aria-label'))).toEqual([
       'Edit milestone Alpha', 'Edit milestone Beta 2', 'Edit milestone GA', 'Edit milestone RC',
     ]);
     // The edit keeps what it did not change.
     expect(text($$('[data-test="milestone-row"]')[1].querySelector('[data-test="progress-count"]'))).toBe('1 / 4');
 
-    await click($$('[data-test="milestone-row"]')[0]);
+    await click($$('[data-test="milestone-edit"]')[0]);
     await emit('MilestoneModal', 'removed', 'm1');
     expect(stub('MilestoneModal').props.show).toBe(false);
     expect(text($('[data-test="project-milestones"] h2'))).toBe('Milestones 3');
@@ -1060,6 +1068,23 @@ describe('TeamProjectView, the Issues tab', () => {
     phoneOverview.dispatchEvent(new Event('change'));
     await flush();
     expect(router.currentRoute.value.query.tab).toBeUndefined();
+  });
+
+  it("a milestone row opens the Issues tab on that milestone's issues; Overview drops the filter", async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1');
+    const row = $$('[data-test="milestone-row"]')[1];
+    expect(row.getAttribute('href')).toBe('/teams/t1/projects/p1?tab=issues&milestone=m2');
+    // Opening it is a step Back returns from, not an edit.
+    await click(row);
+    await flush();
+    expect(router.currentRoute.value.query).toEqual({ tab: 'issues', milestone: 'm2' });
+    expect(stub('MilestoneModal').props.show).toBe(false);
+    expect($('[data-test="issues-tab"]')).not.toBeNull();
+
+    $$('[data-test="tab-overview"] input')[0].dispatchEvent(new Event('change'));
+    await flush();
+    expect(router.currentRoute.value.query).toEqual({});
   });
 
   it("an issue's change reads the project and the open Issues tab again, once a burst settles", async () => {

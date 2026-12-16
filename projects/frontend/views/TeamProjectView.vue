@@ -103,14 +103,20 @@
           <section data-test="project-milestones">
             <h2 :class="SECTION">Milestones <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ milestones.length }}</span></h2>
             <ul class="-mx-2">
-              <li v-for="m in milestones" :key="m.id">
-                <button type="button" class="w-full flex items-center gap-3 h-9 px-2 rounded-md text-left outline-none hover:bg-gray-100 dark:hover:bg-zinc-800/60 focus-visible:bg-gray-100 dark:focus-visible:bg-zinc-800/60 min-w-0"
-                        :aria-label="`Edit milestone ${m.name}`" data-test="milestone-row" @click="openMilestone(m)">
+              <!-- A row opens the milestone's issues; its pencil, shown on hover, edits it. -->
+              <li v-for="m in milestones" :key="m.id" class="group flex items-center gap-1 pr-1 rounded-md hover:bg-gray-100 dark:hover:bg-zinc-800/60 focus-within:bg-gray-100 dark:focus-within:bg-zinc-800/60 min-w-0">
+                <RouterLink :to="{ query: { tab: 'issues', milestone: m.id } }" class="flex-1 flex items-center gap-3 h-9 pl-2 rounded-md text-left outline-none min-w-0"
+                            :aria-label="`Issues of milestone ${m.name}`" data-test="milestone-row">
                   <ProjectMark name="milestone" :size="14" :full="!!m.done && m.done === m.total" class="w-3.5 h-3.5"
                                :class="m.done && m.done === m.total ? 'text-gray-500 dark:text-[#aec477]' : 'text-gray-400 dark:text-zinc-500'" />
                   <span class="flex-1 min-w-0 truncate text-[13px] text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1" :title="m.description || null">{{ m.name }}</span>
                   <span class="w-24 shrink-0 text-right text-[12px] tabular-nums text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic]" :title="m.targetDate ? `Target ${longDay(m.targetDate)}` : 'No target date'">{{ formatDay(m.targetDate) }}</span>
                   <span class="w-28 @min-[48rem]:w-44 shrink-0 pl-2"><ProgressMeter :done="m.done || 0" :total="m.total || 0" /></span>
+                </RouterLink>
+                <button type="button" :aria-label="`Edit milestone ${m.name}`" data-test="milestone-edit"
+                        class="shrink-0 w-6 h-6 flex items-center justify-center rounded text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
+                        @mouseenter="tip($event, 'Edit milestone')" @mouseleave="tooltip.hide()" @click="openMilestone(m)">
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
                 </button>
               </li>
             </ul>
@@ -262,7 +268,8 @@ const working = computed(() => workingPeople(project.value.working));
 // The section on screen, in the address so a link or Back keeps it.
 const tab = computed({
   get: () => (route.query.tab === 'issues' ? 'issues' : 'overview'),
-  set: (v) => router.replace({ query: { ...route.query, tab: v === 'issues' ? 'issues' : undefined } }),
+  // Overview drops the Issues tab's milestone filter, as leaving the tab drops its others.
+  set: (v) => router.replace({ query: { ...route.query, tab: v === 'issues' ? 'issues' : undefined, milestone: v === 'issues' ? route.query.milestone : undefined } }),
 });
 const issuesTab = ref(null);
 const progressLine = computed(() => {
