@@ -14,6 +14,7 @@
     { "href": "https://agentrq.example/workspaces/0nA/tasks/0nB", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "0nB" } },
     { "href": "https://agentrq.example/workspaces/0nA/tasks/0nB/", "text": "The fix", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "The fix" } },
     { "href": "/workspaces/0nA/tasks/0nB", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "0nB" } },
+    { "href": "/docs/setup", "want": { "kind": "external", "provider": "other", "key": "https://agentrq.example/docs/setup", "label": "setup" } },
     { "href": "https://agentrq.example/tasks/x/0nA/0nC", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nC", "label": "0nC" } },
     { "href": "https://agentrq.example/teams/0nT/workspaces/0nA/tasks/0nD", "text": "Bea's task", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nD", "label": "Bea's task" } },
     { "href": "https://agentrq.example/teams/0nT/tasks/all/0nA/0nD", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nD", "label": "0nD" } },

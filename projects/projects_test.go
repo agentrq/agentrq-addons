@@ -465,6 +465,59 @@ func TestBuild(t *testing.T) {
 	}
 }
 
+// Built, projects, issues and the links copied from a task's messages all
+// take a link at the server's other origin as its own, and one at another
+// region's as a page elsewhere.
+func TestBuildReadsLinksAtEveryOwnOrigin(t *testing.T) {
+	fakeLicense(t, time.Time{})
+	db := openDB(t)
+	h, _ := host(t, db)
+	h.Origins = []string{h.Origin, "https://us.agentrq.example.com"}
+	parts, err := build(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := parts.Triggers.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 20}, "Deploy failed", ""); err != nil {
+		t.Fatal(err)
+	}
+	var iss projectmodel.Issue
+	if err := db.Where("team_id = ?", 10).First(&iss).Error; err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	parts.Routes(app)
+	team := "/teams/" + monoflake.ID(10).String()
+	task := "https://us.agentrq.example.com/workspaces/w/tasks/"
+	for _, path := range []string{team + "/projects/" + monoflake.ID(20).String() + "/links", team + "/issues/" + monoflake.ID(iss.ID).String() + "/links"} {
+		for url, kind := range map[string]string{task + "a1": "task", "https://eu.agentrq.example.com/workspaces/w/tasks/a2": "external"} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"url":"`+url+`"}`))
+			req.Header.Set("X-Test-User", monoflake.ID(1).String())
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct{ Kind string }
+			_ = json.NewDecoder(resp.Body).Decode(&got)
+			if resp.StatusCode != http.StatusCreated || got.Kind != kind {
+				t.Errorf("%s at %s: %d %q, want %q", url, path, resp.StatusCode, got.Kind, kind)
+			}
+		}
+	}
+
+	// A link in a message of a task working on the issue is copied onto it.
+	if err := db.Create(&projectmodel.IssueTask{TaskID: 900, IssueID: iss.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	parts.Messages(ctx, addon.Message{TaskID: 900, UserID: 1, Text: task + "a3"})
+	var kinds []projectmodel.LinkKind
+	db.Model(&projectmodel.IssueLink{}).Where("issue_id = ? AND url = ?", iss.ID, task+"a3").Pluck("kind", &kinds)
+	if len(kinds) != 1 || kinds[0] != projectmodel.LinkKindTask {
+		t.Errorf("the copied link's kinds are %v", kinds)
+	}
+}
+
 func TestCreateLimits(t *testing.T) {
 	l := createLimits{projects: ratelimit.NewBudget(1), issues: ratelimit.NewBudget(1)}
 	if !l.AllowProject(1) || !l.AllowIssue(1) {
