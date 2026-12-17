@@ -97,6 +97,36 @@ func TestCheckRefuses(t *testing.T) {
 	}
 }
 
+// TestForNames: a key covers a server by any of its names, its domain or
+// its web app's host, and by no other.
+func TestForNames(t *testing.T) {
+	for _, c := range []struct {
+		key   string
+		names []string
+		ok    bool
+	}{
+		{"agentrq.com", []string{"agentrq.com", "eu.app.agentrq.com"}, true},
+		{"EU.app.agentrq.com", []string{"agentrq.com", "eu.app.agentrq.com"}, true},
+		{"app.agentrq.com", []string{"agentrq.com", "app.agentrq.com"}, true},
+		{"us.app.agentrq.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"agentrq.example.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"", []string{"", "localhost"}, false},
+		{"", nil, false},
+	} {
+		e := License{ServerName: c.key}.For(c.names...)
+		if (e == nil) != c.ok || (!c.ok && !errors.Is(e, ErrNotThisServer)) {
+			t.Errorf("a key for %q on %q: %v", c.key, c.names, e)
+		}
+	}
+	e := License{ServerName: "us.app.agentrq.com"}.For("agentrq.com", "", "eu.app.agentrq.com")
+	if want := `it names "us.app.agentrq.com", and this server is "agentrq.com" or "eu.app.agentrq.com"`; e == nil || !strings.HasSuffix(e.Error(), want) {
+		t.Errorf("err = %v, want it to end %s", e, want)
+	}
+	if e := (License{ServerName: "a"}).For(); e == nil || !strings.HasSuffix(e.Error(), `this server is ""`) {
+		t.Errorf("no names: %v", e)
+	}
+}
+
 func TestThePublicKeyParses(t *testing.T) {
 	if k, e := parsePublicKey(publicKey); e != nil || len(k) != ed25519.PublicKeySize {
 		t.Fatalf("the add-ons' public key = %v, %v", k, e)
@@ -169,7 +199,7 @@ func TestCover(t *testing.T) {
 		"noncommercial on commercial":    {Commercial, key(NonCommercial, jwtv5.RegisteredClaims{}), ErrType},
 		"another type":                   {NonCommercial, key("trial", jwtv5.RegisteredClaims{}), ErrType},
 	} {
-		l, e := Cover(c.edition, c.token, server, now)
+		l, e := Cover(c.edition, c.token, []string{server}, now)
 		if c.is == nil && (e != nil || l.ServerName != server) {
 			t.Errorf("%s: %+v, %v", name, l, e)
 		}
@@ -177,10 +207,15 @@ func TestCover(t *testing.T) {
 			t.Errorf("%s: err = %v, want %v", name, e, c.is)
 		}
 	}
-	if _, e := Cover(Commercial, key(Commercial, jwtv5.RegisteredClaims{}), "other.example.com", now); !errors.Is(e, ErrNotThisServer) {
+	if _, e := Cover(Commercial, key(Commercial, jwtv5.RegisteredClaims{}), []string{"other.example.com"}, now); !errors.Is(e, ErrNotThisServer) {
 		t.Errorf("another server: %v", e)
 	}
-	if _, e := Cover("", "", server, now); e == nil || !strings.HasSuffix(e.Error(), "it is none") {
+	// A key naming the app host, as keys before regions do, still covers
+	// when the server is also known by its domain.
+	if _, e := Cover(Commercial, key(Commercial, jwtv5.RegisteredClaims{}), []string{"example.com", server}, now); e != nil {
+		t.Errorf("the app host, among the names: %v", e)
+	}
+	if _, e := Cover("", "", []string{server}, now); e == nil || !strings.HasSuffix(e.Error(), "it is none") {
 		t.Errorf("no edition: %v", e)
 	}
 }

@@ -5,6 +5,7 @@
 package projects
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -113,12 +116,12 @@ func fakeCover(t *testing.T) *[]string {
 	real := cover
 	t.Cleanup(func() { cover = real })
 	var asked []string
-	cover = func(edition, key, server string, _ time.Time) (license.License, error) {
-		asked = append(asked, edition+" "+key+" "+server)
+	cover = func(edition, key string, names []string, _ time.Time) (license.License, error) {
+		asked = append(asked, edition+" "+key+" "+strings.Join(names, "|"))
 		if edition != "commercial" || key != "good" {
 			return license.License{}, license.ErrEdition
 		}
-		return license.License{Type: "commercial", ServerName: server, AddOns: []string{"projects"}}, nil
+		return license.License{Type: "commercial", ServerName: names[0], AddOns: []string{"projects"}}, nil
 	}
 	return &asked
 }
@@ -147,7 +150,7 @@ func TestLicensed(t *testing.T) {
 	h.LicenseKey = "good"
 	real := cover
 	for _, until := range []time.Time{now().Add(time.Hour), now().Add(-time.Hour)} { // ends later; ended, in its grace
-		cover = func(string, string, string, time.Time) (license.License, error) {
+		cover = func(string, string, []string, time.Time) (license.License, error) {
 			return license.License{Type: "commercial", ServerName: "s", ExpiresAt: until}, nil
 		}
 		if err := licensed(h, ""); err != nil {
@@ -161,6 +164,110 @@ func TestHostOf(t *testing.T) {
 	for origin, want := range map[string]string{"https://agentrq.example.com:8443": "agentrq.example.com", "%zz": ""} {
 		if got := hostOf(origin); got != want {
 			t.Errorf("hostOf(%q) = %q", origin, got)
+		}
+	}
+}
+
+// logs are what zlog writes until the test ends.
+func logs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	real := zlog.Logger
+	zlog.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { zlog.Logger = real })
+	return &buf
+}
+
+// TestLicensedInARegion: a key names the server's domain, which covers every
+// region, or its web app's host, as keys issued before regions do; a key for
+// another domain, or for another region's host, leaves the add-on off with
+// one line saying why.
+func TestLicensedInARegion(t *testing.T) {
+	real := cover
+	t.Cleanup(func() { cover = real })
+	// The key is the name it gives the server; the real check compares it.
+	cover = func(edition, key string, names []string, _ time.Time) (license.License, error) {
+		if edition == "" {
+			return license.License{}, license.ErrEdition
+		}
+		l := license.License{Type: "commercial", ServerName: key}
+		return l, l.For(names...)
+	}
+	eu := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com"}
+	home := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://App.agentrq.com"}
+	local := addon.Host{LicenseEdition: "commercial", Origin: "http://localhost:8080"}
+	for _, c := range []struct {
+		name string
+		h    addon.Host
+		key  string
+	}{
+		{"the domain, in a region", eu, "agentrq.com"},
+		{"the domain, in the home region", home, "AgentRQ.com"},
+		{"this region's app host", eu, "eu.app.agentrq.com"},
+		{"the app host of an existing key", home, "app.agentrq.com"},
+		{"a local server's host", local, "localhost"},
+	} {
+		buf := logs(t)
+		c.h.LicenseKey = c.key
+		if err := licensed(c.h, ""); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if strings.Contains(buf.String(), "another server") {
+			t.Errorf("%s: logged %s", c.name, buf)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		h    addon.Host
+		key  string
+	}{
+		{"another domain", eu, "agentrq.example.com"},
+		{"another region's host", eu, "us.app.agentrq.com"},
+		{"the home host, in another region", eu, "app.agentrq.com"},
+		{"a domain, on a local server", local, "agentrq.com"},
+	} {
+		buf := logs(t)
+		c.h.LicenseKey = c.key
+		err := licensed(c.h, "")
+		if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) {
+			t.Errorf("%s: err = %v", c.name, err)
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) != 1 || !strings.Contains(lines[0], `"level":"warn"`) || !strings.Contains(lines[0], "[projects] off: the license key names another server") ||
+			!strings.Contains(lines[0], `it names \"`+c.key+`\"`) {
+			t.Errorf("%s: logged %q", c.name, lines)
+		}
+	}
+	// Two keys for other servers: still one line, naming both.
+	buf := logs(t)
+	eu.LicenseKey = "agentrq.example.com"
+	if err := licensed(eu, "us.app.agentrq.com"); !errors.Is(err, license.ErrNotThisServer) {
+		t.Errorf("two keys for other servers: %v", err)
+	}
+	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
+		!strings.Contains(lines[0], `"accepted":["agentrq.com","eu.app.agentrq.com"]`) {
+		t.Errorf("two keys for other servers: logged %q", lines)
+	}
+	// A key that is not this server's own reason to refuse logs nothing here.
+	buf = logs(t)
+	eu.LicenseEdition = ""
+	if err := licensed(eu, ""); !errors.Is(err, license.ErrEdition) || buf.Len() != 0 {
+		t.Errorf("no edition: %v, logged %q", err, buf)
+	}
+}
+
+func TestServerNames(t *testing.T) {
+	for _, c := range []struct {
+		h    addon.Host
+		want string
+	}{
+		{addon.Host{Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com"}, "agentrq.com eu.app.agentrq.com"},
+		{addon.Host{Domain: "AgentRQ.com", Origin: "https://agentrq.com"}, "agentrq.com"},
+		{addon.Host{Origin: "http://Localhost:8080"}, "localhost"},
+		{addon.Host{Origin: "%zz"}, ""},
+	} {
+		if got := strings.Join(serverNames(c.h), " "); got != c.want {
+			t.Errorf("serverNames(%+v) = %q, want %q", c.h, got, c.want)
 		}
 	}
 }

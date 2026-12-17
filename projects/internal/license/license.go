@@ -33,7 +33,8 @@ type (
 	// License is what a key grants.
 	License struct {
 		Type string `json:"type"`
-		// ServerName is the host of the server it is for.
+		// ServerName is the server it is for: its domain, or the host of
+		// its web app.
 		ServerName string `json:"serverName"`
 		// AddOns are the add-ons it covers.
 		AddOns         []string       `json:"addons"`
@@ -136,9 +137,9 @@ const Grace = 7 * 24 * time.Hour
 
 // Cover is nil when a server may run this add-on: one whose admin chose a
 // licensed edition, with a key that names the add-on and the server, is
-// current or in its grace, and whose type covers the edition. The license is
-// returned when it covers.
-func Cover(edition, token, serverName string, now time.Time) (License, error) {
+// current or in its grace, and whose type covers the edition. names are what
+// a key may name the server by (For). The license is returned when it covers.
+func Cover(edition, token string, names []string, now time.Time) (License, error) {
 	if edition != NonCommercial && edition != Commercial {
 		if edition == "" {
 			edition = "none"
@@ -151,7 +152,7 @@ func Cover(edition, token, serverName string, now time.Time) (License, error) {
 		e = nil
 	}
 	if e == nil {
-		e = l.For(serverName)
+		e = l.For(names...)
 	}
 	if e == nil && l.Type != Commercial && (l.Type != NonCommercial || edition != NonCommercial) {
 		e = fmt.Errorf("%w: a %q key, and the server is %s", ErrType, l.Type, edition)
@@ -162,10 +163,21 @@ func Cover(edition, token, serverName string, now time.Time) (License, error) {
 	return l, nil
 }
 
-// For is nil when the license is for the server whose host is serverName.
-func (l License) For(serverName string) error {
-	if !strings.EqualFold(l.ServerName, serverName) {
-		return fmt.Errorf("%w: it names %q, and this server is %q", ErrNotThisServer, l.ServerName, serverName)
+// For is nil when the license names one of names, the server's: its domain,
+// the same in every region, or the host of its web app, which keys issued
+// before regions name.
+func (l License) For(names ...string) error {
+	if slices.ContainsFunc(names, func(n string) bool { return n != "" && strings.EqualFold(l.ServerName, n) }) {
+		return nil
 	}
-	return nil
+	quoted := make([]string, 0, len(names))
+	for _, n := range names {
+		if n != "" {
+			quoted = append(quoted, fmt.Sprintf("%q", n))
+		}
+	}
+	if len(quoted) == 0 {
+		quoted = append(quoted, `""`)
+	}
+	return fmt.Errorf("%w: it names %q, and this server is %s", ErrNotThisServer, l.ServerName, strings.Join(quoted, " or "))
 }
