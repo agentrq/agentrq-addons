@@ -77,7 +77,7 @@ test('the supervisor manages a workspace\'s webhooks; its agents never see the t
   expect(await sup.tools()).toContain('webhook')
 
   const { token } = await (await page.request.get(`${API}/workspaces/${workspace.id}/token`)).json()
-  const agent = await mcpClient(page, `/mcp/${workspace.id}?token=${encodeURIComponent(token)}`)
+  const agent = await mcpClient(page, `/mcp/workspace?token=${encodeURIComponent(token)}`)
   const agentTools = await agent.tools()
   expect(agentTools).not.toContain('webhook')
   // Projects' tools are a workspace's, so the list did come from a server
