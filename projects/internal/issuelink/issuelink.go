@@ -63,6 +63,9 @@ type Params struct {
 	// Origin is this server's, against which its own task, Pano and issue
 	// links are told apart.
 	Origin string
+	// Origins are the server's other origins (Host.Origins): a link at any of
+	// them is its own too.
+	Origins []string
 	// MaxLinksPerIssue is the admin's cap; 0 is none.
 	MaxLinksPerIssue int
 	// Now is the clock; nil is time.Now in UTC.
@@ -75,8 +78,9 @@ type Copier struct {
 	events projectevent.Publisher
 	caller func(ctx context.Context) addon.Caller
 	nextID func() int64
-	origin string
-	// base is origin parsed, against which a relative link is resolved;
+	// origins are the server's own (linkclass.Origins), Origin's first.
+	origins []string
+	// base is Origin parsed, against which a relative link is resolved;
 	// nil when there is none.
 	base *url.URL
 	max  int64
@@ -85,7 +89,7 @@ type Copier struct {
 
 // New returns a copier.
 func New(p Params) *Copier {
-	c := &Copier{repo: p.Repository, events: p.Events, caller: p.Caller, nextID: p.NextID, origin: p.Origin, max: int64(p.MaxLinksPerIssue), now: p.Now}
+	c := &Copier{repo: p.Repository, events: p.Events, caller: p.Caller, nextID: p.NextID, origins: linkclass.Origins(p.Origin, p.Origins), max: int64(p.MaxLinksPerIssue), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
 	}
@@ -181,7 +185,7 @@ func (c *Copier) links(t Task, ws, agent int64, texts []string) []projectmodel.I
 // link is URL u as an issue stores it: a Pano doc by its id, anything else
 // by its URL and the key the Links panel gives it.
 func (c *Copier) link(t Task, u string) (projectmodel.IssueLink, bool) {
-	found, ok := linkclass.Classify(u, "", c.origin)
+	found, ok := linkclass.Classify(u, "", c.origins...)
 	if !ok || !linkclass.Valid(u) {
 		return projectmodel.IssueLink{}, false
 	}

@@ -62,7 +62,8 @@
 import { computed, ref } from 'vue';
 import AgentIcon from '../../../../agentrq/frontend/src/components/AgentIcon.vue';
 import OwnerAvatar from '../../../../agentrq/frontend/src/components/OwnerAvatar.vue';
-import { serverOrigin } from '../../api';
+import { fetchUser, serverOrigin } from '../../api';
+import { useServerOrigins } from '../../../../agentrq/frontend/src/composables/useServerOrigins';
 import { LINK_ICON, LINK_MARKS, classifyLink, groupLinks } from '../../../../agentrq/frontend/src/composables/useTaskLinks';
 import { ISSUE_LINK_PATH, agentLabel } from '../../utils/projects';
 import { withTeam } from '../../../../agentrq/frontend/src/composables/useTeamMode';
@@ -79,14 +80,11 @@ const props = defineProps({
 });
 const emit = defineEmits(['remove']);
 
-// A link to this server makes a task or Pano link. In the desktop app the
-// page's own origin is `app://`, so the server is asked for its address, as
-// the task Links panel does.
-const origin = ref(window.location.origin);
-Promise.resolve()
-  .then(() => serverOrigin())
-  .then((o) => { origin.value = o; })
-  .catch(() => {});
+// A link to this server, at any of its origins (in a region, the region's
+// host and, in the home region, the one with no region), makes a task or
+// Pano link. In the desktop app the page's own origin is `app://`, so the
+// server is asked for its address, as the task Links panel does.
+const origins = useServerOrigins({ serverOrigin, fetchUser });
 
 // "Found by Claude Code in Backend, in the task “Fix login”"; "Added by Ada".
 function foundBy(l) {
@@ -102,7 +100,7 @@ function read(l) {
   if (l.kind === 'pano') {
     return { kind: 'pano', key: `pano ${l.targetId}`, to: withTeam(`/pano/${l.targetId}`, props.teamId), label: l.title || l.targetId, ...by };
   }
-  const found = classifyLink({ href: l.url, text: l.title || '' }, origin.value, [ISSUE_LINK_PATH]);
+  const found = classifyLink({ href: l.url, text: l.title || '' }, origins.value, [ISSUE_LINK_PATH]);
   if (!found) return null;
   const to = found.to ? withTeam(found.to, props.teamId) : undefined;
   // A numbered link shows its number and repository, and its title beside

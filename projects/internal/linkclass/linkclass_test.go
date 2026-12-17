@@ -12,8 +12,8 @@ import (
 )
 
 type fixture struct {
-	Origin string `json:"origin"`
-	Cases  []struct {
+	Origins []string `json:"origins"`
+	Cases   []struct {
 		Href string `json:"href"`
 		Text string `json:"text"`
 		Want *struct {
@@ -40,7 +40,7 @@ func TestClassifyAgreesWithTheLinksPanel(t *testing.T) {
 		t.Fatalf("the fixture has %d cases", len(f.Cases))
 	}
 	for _, c := range f.Cases {
-		got, ok := Classify(c.Href, c.Text, f.Origin)
+		got, ok := Classify(c.Href, c.Text, f.Origins...)
 		if c.Want == nil {
 			if ok {
 				t.Errorf("%s is listed as %+v, want not listed", c.Href, got)
@@ -147,5 +147,30 @@ func TestPathTitle(t *testing.T) {
 func TestOrIsEmptyWhenEveryValueIs(t *testing.T) {
 	if got := or("", ""); got != "" {
 		t.Errorf("or of empties is %q", got)
+	}
+}
+
+func TestOrigins(t *testing.T) {
+	for _, c := range []struct {
+		origin string
+		others []string
+		want   string
+	}{
+		{"https://eu.a.example/", []string{"https://eu.a.example", "https://a.example"}, "https://eu.a.example https://a.example"},
+		{"https://a.example", nil, "https://a.example"},
+		{"", []string{"", "https://a.example"}, "https://a.example"},
+		{"", nil, ""},
+	} {
+		if got := strings.Join(Origins(c.origin, c.others), " "); got != c.want {
+			t.Errorf("Origins(%q, %q) = %q, want %q", c.origin, c.others, got, c.want)
+		}
+	}
+	// With no origin, a relative link is not listed, and an absolute one is
+	// never the server's own.
+	if _, ok := Classify("/pano/0nP", ""); ok {
+		t.Error("a relative link with no origin is listed")
+	}
+	if got, _ := Classify("https://a.example/pano/0nP", ""); got.Kind != KindExternal {
+		t.Errorf("with no origin, %+v", got)
 	}
 }

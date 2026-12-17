@@ -10,7 +10,8 @@ import { createApp, h, nextTick, reactive } from 'vue';
 import { createPinia } from 'pinia';
 
 const serverOrigin = vi.fn();
-vi.mock('../api', () => ({ serverOrigin: (...args) => serverOrigin(...args) }));
+const fetchUser = vi.fn();
+vi.mock('../api', () => ({ serverOrigin: (...args) => serverOrigin(...args), fetchUser: (...args) => fetchUser(...args) }));
 
 const { default: LinkGroups } = await import('../components/projects/LinkGroups.vue');
 const { LINK_MARKS, groupLinks } = await import('../../../agentrq/frontend/src/composables/useTaskLinks');
@@ -37,6 +38,8 @@ function mount(props) {
 beforeEach(() => {
   serverOrigin.mockReset();
   serverOrigin.mockResolvedValue(window.location.origin);
+  fetchUser.mockReset();
+  fetchUser.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -168,6 +171,20 @@ describe('LinkGroups', () => {
     const { $ } = mount({ links: [{ id: 't', kind: 'url', url: 'https://agentrq.example/pano/d7', title: 'Plan' }] });
     await settle();
     expect(JSON.parse($('[data-test=links-pano] [data-test=link-target]').getAttribute('data-to')).path).toBe('/pano/d7');
+  });
+
+  it('reads a link at any of the server\'s origins as its own, never one at another region\'s', async () => {
+    serverOrigin.mockResolvedValue('https://us.agentrq.example');
+    fetchUser.mockResolvedValue({ appOrigins: ['https://us.agentrq.example', 'https://agentrq.example'] });
+    const { $, $$ } = mount({ links: [
+      { id: 'a', kind: 'url', url: 'https://agentrq.example/pano/d7', title: 'Plan' },
+      { id: 'b', kind: 'url', url: 'https://us.agentrq.example/workspaces/w1/tasks/t9', title: 'Login task' },
+      { id: 'c', kind: 'url', url: 'https://eu.agentrq.example/pano/d8', title: 'Elsewhere' },
+    ] });
+    await settle();
+    expect(JSON.parse($('[data-test=links-pano] [data-test=link-target]').getAttribute('data-to')).path).toBe('/pano/d7');
+    expect($('[data-test=links-task] [data-test=link-target]')).not.toBeNull();
+    expect($$('[data-test=links-external] [data-test=link-target]').map((a) => a.getAttribute('href'))).toEqual(['https://eu.agentrq.example/pano/d8']);
   });
 
   it('keeps the page\'s own address when the server\'s cannot be read', async () => {

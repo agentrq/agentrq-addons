@@ -166,6 +166,22 @@ func TestRelativeLinksResolveAgainstTheOrigin(t *testing.T) {
 	}
 }
 
+// A link at any of the server's origins is its own; one at another
+// region's is not.
+func TestLinksAtEveryOwnOrigin(t *testing.T) {
+	repo := onIssue()
+	c := New(Params{Repository: repo, Caller: caller, NextID: seq(), Origin: "https://eu.x.io", Origins: []string{"https://eu.x.io", origin}})
+	doc := monoflake.ID(77).String()
+	c.FromMessage(context.Background(), message(addon.Message{Text: origin + "/pano/" + doc + " https://us.x.io/pano/" + doc + " [rel](/workspaces/w/tasks/abc)"}))
+	if len(repo.calls) != 1 || len(repo.calls[0].Links) != 3 {
+		t.Fatalf("copied %+v", repo.calls)
+	}
+	got := repo.calls[0].Links
+	if got[0].TargetID != 77 || got[1].Kind.String() != "external" || got[2].Kind.String() != "task" {
+		t.Errorf("links %+v", got)
+	}
+}
+
 func TestFromBodyCopiesItsLinks(t *testing.T) {
 	repo, ps := &fakeRepo{}, &fakeEvents{}
 	c := newCopier(repo, ps, 0)

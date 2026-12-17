@@ -147,6 +147,9 @@ type Params struct {
 	Caps    Caps
 	// Origin is this server's, which a task's link to its issue names.
 	Origin string
+	// Origins are the server's other origins (Host.Origins): a link at any of
+	// them is its own too.
+	Origins []string
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
 }
@@ -161,13 +164,14 @@ type controller struct {
 	limiter    Limiter
 	caps       Caps
 	origin     string
+	origins    []string
 	now        func() time.Time
 }
 
 // New returns an issues controller.
 func New(p Params) Controller {
 	c := &controller{repo: p.Repository, createTask: p.CreateTask, bodies: p.Bodies, nextID: p.NextID, events: p.Events, caller: p.Caller,
-		limiter: p.Limiter, caps: p.Caps, origin: strings.TrimRight(p.Origin, "/"), now: p.Now}
+		limiter: p.Limiter, caps: p.Caps, origin: strings.TrimRight(p.Origin, "/"), origins: linkclass.Origins(p.Origin, p.Origins), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
 	}
@@ -833,7 +837,7 @@ func (c *controller) linkModel(req projectentity.AddIssueLinkRequest, r projectr
 		if !linkclass.Valid(req.URL) {
 			return l, invalid("a link is an http or https URL of at most 2048 characters")
 		}
-		found, _ := linkclass.Classify(req.URL, req.Title, c.origin)
+		found, _ := linkclass.Classify(req.URL, req.Title, c.origins...)
 		if found.Kind != linkclass.KindPano {
 			own := linkclass.IssueKey(monoflake.ID(r.TeamID).String(), projectmapper.IssueIdentifier(r.TeamKey, r.Number))
 			if found.Kind == linkclass.KindIssue && found.Key == own {

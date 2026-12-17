@@ -14,6 +14,7 @@ package linkclass
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -103,10 +104,28 @@ var (
 	scheme        = regexp.MustCompile(`(?i)^https?://`)
 )
 
-// Classify tells what href, a link with text, points at; origin is this
-// server's, which a relative link is resolved against. false for a link the
-// panel does not list: one that is not http or https, or does not parse.
-func Classify(href, text, origin string) (Link, bool) {
+// Origins are a server's own: origin, which its links start with, then each
+// of others (Host.Origins: its region's and, in the home region, the one with
+// no region) that is not already there, none empty.
+func Origins(origin string, others []string) []string {
+	var out []string
+	for _, o := range append([]string{origin}, others...) {
+		if o = strings.TrimRight(o, "/"); o != "" && !slices.Contains(out, o) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// Classify tells what href, a link with text, points at; origins are this
+// server's (Origins): a link at any of them is its own, and a relative link
+// is resolved against the first. false for a link the panel does not list:
+// one that is not http or https, or does not parse.
+func Classify(href, text string, origins ...string) (Link, bool) {
+	origin := ""
+	if len(origins) > 0 {
+		origin = origins[0]
+	}
 	u, ok := resolve(href, origin)
 	if !ok {
 		return Link{}, false
@@ -132,7 +151,7 @@ func Classify(href, text, origin string) (Link, bool) {
 		return Link{Kind: kind, Provider: ProviderGitLab, Key: host + "/" + m[1] + "/" + m[2] + sigil + m[4], Label: m[2] + sigil + m[4]}, true
 	}
 
-	if o, ok := resolve(origin, ""); ok && strings.ToLower(u.Scheme)+"://"+host == strings.ToLower(o.Scheme)+"://"+hostOf(o) {
+	if own(u, host, origins) {
 		page := teamPrefix.ReplaceAllLiteralString(path, "/")
 		for _, p := range taskPaths {
 			if m := p.FindStringSubmatch(page); m != nil && m[2] != "new" {
@@ -151,6 +170,15 @@ func Classify(href, text, origin string) (Link, bool) {
 	// it goes.
 	site := strings.TrimPrefix(host, "www.")
 	return Link{Kind: KindExternal, Provider: ProviderOther, Key: href0(u, path, host), Label: or(title, PathTitle(path), site)}, true
+}
+
+// own is whether u, whose host is host, is at one of origins.
+func own(u *url.URL, host string, origins []string) bool {
+	at := strings.ToLower(u.Scheme) + "://" + host
+	return slices.ContainsFunc(origins, func(origin string) bool {
+		o, ok := resolve(origin, "")
+		return ok && at == strings.ToLower(o.Scheme)+"://"+hostOf(o)
+	})
 }
 
 // resolve parses href against origin, as `new URL(href, origin)` does, for
