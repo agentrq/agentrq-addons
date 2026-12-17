@@ -91,9 +91,10 @@ func check(c addon.Config) error {
 // server starts without the add-on. Its own key is tried first, then the
 // server's.
 func licensed(h addon.Host, own string) error {
+	names := serverNames(h)
 	var errs []error
 	for _, key := range keysFor(own, h.LicenseKey) {
-		l, err := cover(h.LicenseEdition, key, hostOf(h.Origin), now())
+		l, err := cover(h.LicenseEdition, key, names, now())
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -113,7 +114,12 @@ func licensed(h addon.Host, own string) error {
 	if len(errs) == 0 {
 		errs = append(errs, license.ErrNoKey)
 	}
-	return fmt.Errorf("projects: %w; for a license, email hi@agentrq.com: %w", errors.Join(errs...), addon.ErrNotLicensed)
+	err := errors.Join(errs...)
+	if errors.Is(err, license.ErrNotThisServer) {
+		zlog.Warn().Err(err).Strs("accepted", names).
+			Msg("[projects] off: the license key names another server; a key must name this server's domain or its web app's host")
+	}
+	return fmt.Errorf("projects: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
 }
 
 // keysFor are the keys an add-on tries, its own and then the server's, each
@@ -127,6 +133,19 @@ func keysFor(own, server string) []string {
 		}
 	}
 	return keys
+}
+
+// serverNames are the names a license key may give this server: its domain,
+// which one key names for every region, and the host of its web app, which
+// keys issued before regions name. Each once, none empty.
+func serverNames(h addon.Host) []string {
+	var names []string
+	for _, n := range []string{strings.ToLower(h.Domain), strings.ToLower(hostOf(h.Origin))} {
+		if n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 // hostOf is the host of the server's origin, which a license names.
