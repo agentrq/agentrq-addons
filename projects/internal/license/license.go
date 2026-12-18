@@ -163,9 +163,9 @@ func Cover(edition, token string, names []string, now time.Time) (License, error
 	return l, nil
 }
 
-// For is nil when the license names one of names, the server's: its domain,
-// the same in every region, or the host of its web app, which keys issued
-// before regions name.
+// For is nil when the license names one of names, the server's, as its own
+// license accepts them (addon.Host's LicenseNames): the whole name, in any
+// case.
 func (l License) For(names ...string) error {
 	if slices.ContainsFunc(names, func(n string) bool { return n != "" && strings.EqualFold(l.ServerName, n) }) {
 		return nil
