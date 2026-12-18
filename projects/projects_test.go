@@ -188,16 +188,16 @@ func TestLicensedInARegion(t *testing.T) {
 		l := license.License{Type: "commercial", ServerName: key}
 		return l, l.For(names...)
 	}
-	// Each Host carries what core fills in for that server. Domain and
+	// Each Host carries what core fills in for that server: lowercase, each once. Domain and
 	// Origins are set as core sets them too, so a check that read them
 	// instead would be caught.
 	eu := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com",
 		Origins:      []string{"https://eu.app.agentrq.com"},
-		LicenseNames: []string{"eu.app.agentrq.com", "eu.app.agentrq.com", "eu.mcp.agentrq.com", "agentrq.com"}}
+		LicenseNames: []string{"eu.app.agentrq.com", "eu.mcp.agentrq.com", "agentrq.com"}}
 	// No regions, at the app's host: only that host, never the domain.
 	home := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://App.agentrq.com",
 		Origins:      []string{"https://app.agentrq.com"},
-		LicenseNames: []string{"App.agentrq.com"}}
+		LicenseNames: []string{"app.agentrq.com"}}
 	// No regions, at a host of the admin's own: only that host, never the
 	// app's host under the domain.
 	custom := addon.Host{LicenseEdition: "commercial", Domain: "example.com", Origin: "https://agentrq.example.com",
@@ -207,7 +207,7 @@ func TestLicensedInARegion(t *testing.T) {
 	// is left as it comes is: it answers at the host with no region too.
 	homeRegion := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://us.app.agentrq.com",
 		Origins: []string{"https://us.app.agentrq.com", "https://app.agentrq.com"},
-		LicenseNames: []string{"us.app.agentrq.com", "us.app.agentrq.com", "app.agentrq.com",
+		LicenseNames: []string{"us.app.agentrq.com", "app.agentrq.com",
 			"us.mcp.agentrq.com", "mcp.agentrq.com", "agentrq.com"}}
 	local := addon.Host{LicenseEdition: "commercial", Origin: "http://localhost:8080", LicenseNames: []string{"localhost"}}
 	for _, c := range []struct {
@@ -276,7 +276,7 @@ func TestLicensedInARegion(t *testing.T) {
 		t.Errorf("two keys for other servers: %v", err)
 	}
 	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
-		!strings.Contains(lines[0], `"accepted":["eu.app.agentrq.com","eu.app.agentrq.com","eu.mcp.agentrq.com","agentrq.com"]`) {
+		!strings.Contains(lines[0], `"accepted":["eu.app.agentrq.com","eu.mcp.agentrq.com","agentrq.com"]`) {
 		t.Errorf("two keys for other servers: logged %q", lines)
 	}
 	// A key that is not this server's own reason to refuse logs nothing here.
