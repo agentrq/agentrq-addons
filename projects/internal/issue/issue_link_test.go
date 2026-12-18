@@ -103,6 +103,21 @@ func TestIssueLinksByHand(t *testing.T) {
 	}
 }
 
+// A link at the server's other origin is its own; one at another region's
+// is a page elsewhere.
+func TestIssueLinksAtEveryOwnOrigin(t *testing.T) {
+	f := newFixture(t)
+	iss := f.create(t, "Links", nil).Issue
+	home, err := f.c.AddLink(f.ctx, linkReq(iss.ID, homeOrigin+"/workspaces/w/tasks/"+monoflake.ID(78).String()))
+	if err != nil || home.TaskID != 78 || home.Kind != projectentity.LinkKindTask {
+		t.Errorf("a task at the home origin: %+v %v", home, err)
+	}
+	eu, err := f.c.AddLink(f.ctx, linkReq(iss.ID, "https://eu.agentrq.example/workspaces/w/tasks/"+monoflake.ID(79).String()))
+	if err != nil || eu.TaskID != 0 || eu.Kind != projectentity.LinkKindExternal {
+		t.Errorf("a task in another region: %+v %v", eu, err)
+	}
+}
+
 func TestIssueLinkRequestsAreChecked(t *testing.T) {
 	f := newFixture(t)
 	iss := f.create(t, "Checked", nil).Issue

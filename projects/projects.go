@@ -169,12 +169,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,
 		AnyListening: h.AnyListening, Events: h.Events})
 	links := issuelink.New(issuelink.Params{Repository: repo, Events: live, Caller: h.Caller, NextID: h.NextID,
-		Origin: h.Origin, MaxLinksPerIssue: cfg.MaxLinksPerIssue})
+		Origin: h.Origin, Origins: h.Origins, MaxLinksPerIssue: cfg.MaxLinksPerIssue})
 	limits := createLimits{projects: ratelimit.NewBudget(cfg.MaxCreatesPerMinute), issues: ratelimit.NewBudget(cfg.MaxCreatesPerMinute)}
 	projects := project.New(project.Params{Repository: repo, NextID: h.NextID, Events: live, Caller: h.Caller,
-		Limiter: limits, Origin: h.Origin, Caps: projectconfig.ProjectCaps(cfg)})
+		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg)})
 	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), NextID: h.NextID,
-		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Caps: projectconfig.IssueCaps(cfg)})
+		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Shares: repo}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	return addon.Parts{

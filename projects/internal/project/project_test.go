@@ -38,6 +38,8 @@ const (
 	backend           = int64(100) // Alice's, shared with team 1 with its tasks
 	plan              = int64(7)   // Alice's Pano doc
 	origin            = "https://agentrq.example"
+	// homeOrigin is this server's too: its home region answers at both.
+	homeOrigin = "https://us.agentrq.example"
 )
 
 var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -180,7 +182,7 @@ func newFixture(t *testing.T) *fixture {
 	ev := &events{}
 	repo := projectrepo.New(func(context.Context) *gorm.DB { return db }, caller)
 	c := New(Params{Repository: repo, NextID: sequence(), Events: ev, Caller: caller, Limiter: &limiter{n: 100},
-		Caps: caps(), Origin: origin + "/", Now: func() time.Time { return t0 }})
+		Caps: caps(), Origin: origin + "/", Origins: []string{origin, homeOrigin}, Now: func() time.Time { return t0 }})
 	return &fixture{ctx: context.Background(), db: db, c: c, events: ev}
 }
 
@@ -761,6 +763,8 @@ func TestProjectLinkKindsAndProviders(t *testing.T) {
 		"https://gitlab.com/g/p/-/merge_requests/4": "pullRequest gitlab",
 		origin + "/workspaces/abc/tasks/def":        "task agentrq",
 		origin + "/teams/abc/issues/ENG-12":         "issue agentrq",
+		homeOrigin + "/workspaces/abc/tasks/ghi":    "task agentrq",
+		"https://eu.agentrq.example/pano/xyz":       "external other",
 		"https://example.com/a":                     "external other",
 	} {
 		l, err := f.c.AddLink(f.ctx, projectentity.AddProjectLinkRequest{Ref: ref, URL: url})

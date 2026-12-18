@@ -21,6 +21,7 @@ const { stubs, only } = vi.hoisted(() => ({
     updateIssue: vi.fn(),
     workOnIssue: vi.fn(),
     serverOrigin: vi.fn(),
+    fetchUser: vi.fn(),
     fetchTeamWorkspaces: vi.fn(),
     fetchWorkspaces: vi.fn(),
   },
@@ -669,6 +670,7 @@ describe('WorkOnIssueModal', () => {
   beforeEach(() => {
     chip.pick = null;
     api.serverOrigin.mockResolvedValue('https://rq.test');
+    api.fetchUser.mockResolvedValue(null);
     api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: teamWorkspaces });
     api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: '1', name: 'agentrq-code' }, { id: '2', name: 'docs' }] });
     api.workOnIssue.mockResolvedValue({ task: { id: 'tk1' } });
@@ -738,6 +740,19 @@ describe('WorkOnIssueModal', () => {
     await click($('[data-test=work-share-link]'));
     expect(emitted.close).toHaveLength(1);
     expect(router.currentRoute.value.fullPath).toBe('/teams/t1/settings?tab=workspaces');
+  });
+
+  it('builds the issue\'s link on its region\'s host, as the server does', async () => {
+    api.serverOrigin.mockResolvedValue('https://app.rq.test');
+    api.fetchUser.mockResolvedValue({ region: { id: 'us', appUrl: 'https://us.app.rq.test/' } });
+    await mount(WorkOnIssueModal, props());
+    expect($('[data-test=work-body]').value).toBe(body('https://us.app.rq.test'));
+  });
+
+  it('builds the issue\'s link on the server\'s address when you cannot be read', async () => {
+    api.fetchUser.mockRejectedValue(new Error('offline'));
+    await mount(WorkOnIssueModal, props());
+    expect($('[data-test=work-body]').value).toBe(body('https://rq.test'));
   });
 
   it('builds the issue\'s link on this page\'s address when the server\'s cannot be read', async () => {

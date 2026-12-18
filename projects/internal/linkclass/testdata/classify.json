@@ -1,6 +1,6 @@
 {
-  "comment": "What one link points at, read by linkclass_test.go and by frontend/test/linkClassFixture.test.js against classifyLink, so the server and the Links panel cannot drift. want null: a link the panel does not list.",
-  "origin": "https://agentrq.example",
+  "comment": "What one link points at, read by linkclass_test.go and by frontend/test/linkClassFixture.test.js against classifyLink, with this server's origins (a region's and, in the home region, the one with no region; a relative link resolves against the first), so the server and the Links panel cannot drift. want null: a link the panel does not list.",
+  "origins": ["https://agentrq.example", "https://us.agentrq.example"],
   "cases": [
     { "href": "https://github.com/agentrq/agentrq/pull/12", "want": { "kind": "pr", "provider": "github", "key": "agentrq/agentrq#12", "label": "agentrq#12" } },
     { "href": "https://github.com/agentrq/agentrq/pull/12/files", "want": { "kind": "pr", "provider": "github", "key": "agentrq/agentrq#12", "label": "agentrq#12" } },
@@ -14,6 +14,7 @@
     { "href": "https://agentrq.example/workspaces/0nA/tasks/0nB", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "0nB" } },
     { "href": "https://agentrq.example/workspaces/0nA/tasks/0nB/", "text": "The fix", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "The fix" } },
     { "href": "/workspaces/0nA/tasks/0nB", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "0nB" } },
+    { "href": "/docs/setup", "want": { "kind": "external", "provider": "other", "key": "https://agentrq.example/docs/setup", "label": "setup" } },
     { "href": "https://agentrq.example/tasks/x/0nA/0nC", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nC", "label": "0nC" } },
     { "href": "https://agentrq.example/teams/0nT/workspaces/0nA/tasks/0nD", "text": "Bea's task", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nD", "label": "Bea's task" } },
     { "href": "https://agentrq.example/teams/0nT/tasks/all/0nA/0nD", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nD", "label": "0nD" } },
@@ -24,6 +25,11 @@
     { "href": "https://agentrq.example/workspaces/0nA/tasks/new", "want": { "kind": "external", "provider": "other", "key": "https://agentrq.example/workspaces/0nA/tasks/new", "label": "new" } },
     { "href": "https://agentrq.example/pano/0nP", "text": "Design", "want": { "kind": "pano", "provider": "agentrq", "key": "0nP", "label": "Design" } },
     { "href": "https://agentrq.example/pano/0nP/", "want": { "kind": "pano", "provider": "agentrq", "key": "0nP", "label": "0nP" } },
+    { "href": "https://us.agentrq.example/workspaces/0nA/tasks/0nE", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nE", "label": "0nE" } },
+    { "href": "https://US.agentrq.example:443/teams/0nT/issues/ENG-43", "text": "Signup", "want": { "kind": "issue", "provider": "agentrq", "key": "0nT/ENG-43", "label": "Signup" } },
+    { "href": "https://us.agentrq.example/pano/0nQ", "want": { "kind": "pano", "provider": "agentrq", "key": "0nQ", "label": "0nQ" } },
+    { "href": "https://eu.agentrq.example/workspaces/0nA/tasks/0nF", "want": { "kind": "external", "provider": "other", "key": "https://eu.agentrq.example/workspaces/0nA/tasks/0nF", "label": "0nF" } },
+    { "href": "http://us.agentrq.example/pano/0nQ", "want": { "kind": "external", "provider": "other", "key": "http://us.agentrq.example/pano/0nQ", "label": "0nQ" } },
     { "href": "https://agentrq.example/pano/new", "want": { "kind": "external", "provider": "other", "key": "https://agentrq.example/pano/new", "label": "new" } },
     { "href": "https://other.example/pano/0nP", "want": { "kind": "external", "provider": "other", "key": "https://other.example/pano/0nP", "label": "0nP" } },
     { "href": "https://AgentRQ.example:443/pano/0nQ", "want": { "kind": "pano", "provider": "agentrq", "key": "0nQ", "label": "0nQ" } },

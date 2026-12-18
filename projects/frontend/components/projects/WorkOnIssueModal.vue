@@ -91,6 +91,7 @@ import { issueProblem, workBody, workChoices } from '../../composables/useIssues
 import { useTeamStore } from '../../../../agentrq/frontend/src/stores/teamStore';
 import { useWorkspaceStore } from '../../../../agentrq/frontend/src/stores/workspaceStore';
 import { waitsOnNote } from '../../utils/projects';
+import { enrolOrigin } from '../../../../agentrq/frontend/src/utils/regions';
 
 const props = defineProps({
   show: Boolean,
@@ -148,12 +149,14 @@ watch(() => props.show, async (open) => {
   title.value = [...`${props.issue.identifier} ${props.issue.title}`].slice(0, 255).join('');
   loading.value = true;
   // Read again: a share made in another tab counts, and the agent picker reads your workspaces.
-  const [origin] = await Promise.all([
+  // The issue's link names the region's own host, as the server's does.
+  const [origin, user] = await Promise.all([
     api.serverOrigin().catch(() => window.location.origin),
+    api.fetchUser().catch(() => null),
     teams.loadWorkspaces(props.teamId).catch(() => {}),
     workspaces.workspaces.length ? null : workspaces.fetchWorkspaces(),
   ]);
-  startBody.value = workBody(props.issue, `${origin}/teams/${props.teamId}/issues/${props.issue.identifier}`);
+  startBody.value = workBody(props.issue, `${enrolOrigin(origin, user)}/teams/${props.teamId}/issues/${props.issue.identifier}`);
   body.value = startBody.value;
   workspaceId.value = choices.value[0]?.id || '';
   loading.value = false;

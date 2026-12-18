@@ -40,6 +40,8 @@ const (
 	docs              = int64(200) // Bob's, shared with team 1, on no project
 	project           = int64(500)
 	origin            = "https://agentrq.example"
+	// homeOrigin is this server's too: its home region answers at both.
+	homeOrigin = "https://us.agentrq.example"
 )
 
 var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -243,7 +245,7 @@ func newFixture(t *testing.T) *fixture {
 	tk := &tasks{db: db, nextID: ids}
 	bd := &bodies{}
 	c := New(Params{Repository: newRepo(db), CreateTask: tk.create, Bodies: bd, NextID: ids, Events: ev, Caller: caller, Limiter: &limiter{n: 100}, Caps: caps(),
-		Origin: origin + "/", Now: func() time.Time { return t0 }})
+		Origin: origin + "/", Origins: []string{homeOrigin}, Now: func() time.Time { return t0 }})
 	return &fixture{ctx: context.Background(), db: db, c: c, events: ev, tasks: tk, bodies: bd}
 }
 
