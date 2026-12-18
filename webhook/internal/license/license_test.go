@@ -110,6 +110,16 @@ func TestForNames(t *testing.T) {
 		{"app.agentrq.com", []string{"agentrq.com", "app.agentrq.com"}, true},
 		{"us.app.agentrq.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
 		{"agentrq.example.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		// Look-alikes: a name is matched whole, never by a part of it.
+		{"evilagentrq.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"agentrq.com.evil.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"agentrq.co", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"x.eu.app.agentrq.com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"com", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"agentrq.com.", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"eu.app.agentrq.com:443", []string{"agentrq.com", "eu.app.agentrq.com"}, false},
+		{"10.0.0.5:8080", []string{"10.0.0.5"}, false},
+		{"10.0.0.5", []string{"10.0.0.5"}, true},
 		{"", []string{"", "localhost"}, false},
 		{"", nil, false},
 	} {

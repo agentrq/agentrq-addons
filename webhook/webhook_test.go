@@ -180,8 +180,13 @@ func TestLicensedInARegion(t *testing.T) {
 		l := license.License{Type: "commercial", ServerName: key}
 		return l, l.For(names...)
 	}
-	eu := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com"}
+	eu := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com",
+		Origins: []string{"https://eu.app.agentrq.com"}}
 	home := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://App.agentrq.com"}
+	// The home region at its own region's host, as a region whose app.baseUrl
+	// is left as it comes is: it answers at the host with no region too.
+	homeRegion := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://us.app.agentrq.com",
+		Origins: []string{"https://us.app.agentrq.com", "https://app.agentrq.com"}}
 	local := addon.Host{LicenseEdition: "commercial", Origin: "http://localhost:8080"}
 	for _, c := range []struct {
 		name string
@@ -193,6 +198,9 @@ func TestLicensedInARegion(t *testing.T) {
 		{"this region's app host", eu, "eu.app.agentrq.com"},
 		{"the app host of an existing key", home, "app.agentrq.com"},
 		{"a local server's host", local, "localhost"},
+		{"an existing key, in the home region at its own host", homeRegion, "app.agentrq.com"},
+		{"the home region's own host", homeRegion, "US.app.agentrq.com"},
+		{"the domain, in the home region at its own host", homeRegion, "agentrq.com"},
 	} {
 		buf := logs(t)
 		c.h.LicenseKey = c.key
@@ -212,6 +220,13 @@ func TestLicensedInARegion(t *testing.T) {
 		{"another region's host", eu, "us.app.agentrq.com"},
 		{"the home host, in another region", eu, "app.agentrq.com"},
 		{"a domain, on a local server", local, "agentrq.com"},
+		{"another region's host, in the home region", homeRegion, "eu.app.agentrq.com"},
+		{"a look-alike domain", eu, "evilagentrq.com"},
+		{"the domain inside another", eu, "agentrq.com.evil.com"},
+		{"a domain the real one starts with", eu, "agentrq.co"},
+		{"the domain with a trailing dot", eu, "agentrq.com."},
+		{"the host with a port", eu, "eu.app.agentrq.com:443"},
+		{"a host under this region's", eu, "x.eu.app.agentrq.com"},
 	} {
 		buf := logs(t)
 		c.h.LicenseKey = c.key
@@ -252,6 +267,9 @@ func TestServerNames(t *testing.T) {
 		{addon.Host{Domain: "AgentRQ.com", Origin: "https://agentrq.com"}, "agentrq.com"},
 		{addon.Host{Origin: "http://Localhost:8080"}, "localhost"},
 		{addon.Host{Origin: "%zz"}, ""},
+		// In the home region: its region's host, then the one with no region.
+		{addon.Host{Domain: "agentrq.com", Origin: "https://us.app.agentrq.com",
+			Origins: []string{"https://us.app.agentrq.com", "https://App.agentrq.com:8443", "%zz"}}, "agentrq.com us.app.agentrq.com app.agentrq.com"},
 	} {
 		if got := strings.Join(serverNames(c.h), " "); got != c.want {
 			t.Errorf("serverNames(%+v) = %q, want %q", c.h, got, c.want)

@@ -144,14 +144,21 @@ func keysFor(own, server string) []string {
 }
 
 // serverNames are the names a license key may give this server: its domain,
-// which one key names for every region, and the host of its web app, which
-// keys issued before regions name. Each once, none empty.
+// which one key names for every region, and the hosts of its web app, which
+// keys issued before regions name: in the home region, also the one with no
+// region, as the server's own license accepts. Never another region's. Each
+// once, none empty.
 func serverNames(h addon.Host) []string {
 	var names []string
-	for _, n := range []string{strings.ToLower(h.Domain), strings.ToLower(hostOf(h.Origin))} {
-		if n != "" && !slices.Contains(names, n) {
+	add := func(n string) {
+		if n = strings.ToLower(n); n != "" && !slices.Contains(names, n) {
 			names = append(names, n)
 		}
+	}
+	add(h.Domain)
+	add(hostOf(h.Origin))
+	for _, o := range h.Origins {
+		add(hostOf(o))
 	}
 	return names
 }
