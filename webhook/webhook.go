@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,7 +98,7 @@ func check(c addon.Config) error {
 // server starts without the add-on. Its own key is tried first, then the
 // server's.
 func licensed(h addon.Host, own string) error {
-	names := serverNames(h)
+	names := h.LicenseNames
 	var errs []error
 	for _, key := range keysFor(own, h.LicenseKey) {
 		l, err := cover(h.LicenseEdition, key, names, now())
@@ -125,7 +124,7 @@ func licensed(h addon.Host, own string) error {
 	err := errors.Join(errs...)
 	if errors.Is(err, license.ErrNotThisServer) {
 		zlog.Warn().Err(err).Strs("accepted", names).
-			Msg("[webhook] off: the license key names another server; a key must name this server's domain or its web app's host")
+			Msg("[webhook] off: the license key names another server; a key must name one of the names this server's own license accepts")
 	}
 	return fmt.Errorf("webhook: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
 }
@@ -141,35 +140,6 @@ func keysFor(own, server string) []string {
 		}
 	}
 	return keys
-}
-
-// serverNames are the names a license key may give this server: its domain,
-// which one key names for every region, and the hosts of its web app, which
-// keys issued before regions name: in the home region, also the one with no
-// region, as the server's own license accepts. Never another region's. Each
-// once, none empty.
-func serverNames(h addon.Host) []string {
-	var names []string
-	add := func(n string) {
-		if n = strings.ToLower(n); n != "" && !slices.Contains(names, n) {
-			names = append(names, n)
-		}
-	}
-	add(h.Domain)
-	add(hostOf(h.Origin))
-	for _, o := range h.Origins {
-		add(hostOf(o))
-	}
-	return names
-}
-
-// hostOf is the host of the server's origin, which a license names.
-func hostOf(origin string) string {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return ""
-	}
-	return u.Hostname()
 }
 
 // openQueue opens the deliveries' queue, on disk under the add-on's folder.

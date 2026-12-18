@@ -128,7 +128,8 @@ func fakeCover(t *testing.T) *[]string {
 
 func TestLicensed(t *testing.T) {
 	asked := fakeCover(t)
-	h := addon.Host{LicenseEdition: "commercial", LicenseKey: " good ", Origin: "https://agentrq.example.com:8443"}
+	h := addon.Host{LicenseEdition: "commercial", LicenseKey: " good ", Origin: "https://agentrq.example.com:8443",
+		LicenseNames: []string{"agentrq.example.com"}}
 	if err := licensed(h, ""); err != nil {
 		t.Errorf("the server's key: %v", err)
 	}
@@ -160,14 +161,6 @@ func TestLicensed(t *testing.T) {
 	cover = real
 }
 
-func TestHostOf(t *testing.T) {
-	for origin, want := range map[string]string{"https://agentrq.example.com:8443": "agentrq.example.com", "%zz": ""} {
-		if got := hostOf(origin); got != want {
-			t.Errorf("hostOf(%q) = %q", origin, got)
-		}
-	}
-}
-
 // logs are what zlog writes until the test ends.
 func logs(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -178,10 +171,12 @@ func logs(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// TestLicensedInARegion: a key names the server's domain, which covers every
-// region, or its web app's host, as keys issued before regions do; a key for
-// another domain, or for another region's host, leaves the add-on off with
-// one line saying why.
+// TestLicensedInARegion: a key names one of the names the server's own
+// license accepts, as core lists them in Host.LicenseNames: its web app's
+// host always; in a region also its app and MCP hosts, the home region's
+// with no region among them, and the domain, which covers every region.
+// Any other name, a look-alike included, leaves the add-on off with one line
+// saying why.
 func TestLicensedInARegion(t *testing.T) {
 	real := cover
 	t.Cleanup(func() { cover = real })
@@ -193,27 +188,43 @@ func TestLicensedInARegion(t *testing.T) {
 		l := license.License{Type: "commercial", ServerName: key}
 		return l, l.For(names...)
 	}
+	// Each Host carries what core fills in for that server: lowercase, each once. Domain and
+	// Origins are set as core sets them too, so a check that read them
+	// instead would be caught.
 	eu := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com",
-		Origins: []string{"https://eu.app.agentrq.com"}}
-	home := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://App.agentrq.com"}
+		Origins:      []string{"https://eu.app.agentrq.com"},
+		LicenseNames: []string{"eu.app.agentrq.com", "eu.mcp.agentrq.com", "agentrq.com"}}
+	// No regions, at the app's host: only that host, never the domain.
+	home := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://App.agentrq.com",
+		Origins:      []string{"https://app.agentrq.com"},
+		LicenseNames: []string{"app.agentrq.com"}}
+	// No regions, at a host of the admin's own: only that host, never the
+	// app's host under the domain.
+	custom := addon.Host{LicenseEdition: "commercial", Domain: "example.com", Origin: "https://agentrq.example.com",
+		Origins:      []string{"https://agentrq.example.com", "https://app.example.com"},
+		LicenseNames: []string{"agentrq.example.com"}}
 	// The home region at its own region's host, as a region whose app.baseUrl
 	// is left as it comes is: it answers at the host with no region too.
 	homeRegion := addon.Host{LicenseEdition: "commercial", Domain: "agentrq.com", Origin: "https://us.app.agentrq.com",
-		Origins: []string{"https://us.app.agentrq.com", "https://app.agentrq.com"}}
-	local := addon.Host{LicenseEdition: "commercial", Origin: "http://localhost:8080"}
+		Origins: []string{"https://us.app.agentrq.com", "https://app.agentrq.com"},
+		LicenseNames: []string{"us.app.agentrq.com", "app.agentrq.com",
+			"us.mcp.agentrq.com", "mcp.agentrq.com", "agentrq.com"}}
+	local := addon.Host{LicenseEdition: "commercial", Origin: "http://localhost:8080", LicenseNames: []string{"localhost"}}
 	for _, c := range []struct {
 		name string
 		h    addon.Host
 		key  string
 	}{
 		{"the domain, in a region", eu, "agentrq.com"},
-		{"the domain, in the home region", home, "AgentRQ.com"},
+		{"the domain, in the home region at its own host", homeRegion, "AgentRQ.com"},
+		{"this region's MCP host", eu, "eu.mcp.agentrq.com"},
+		{"the home region's MCP host with no region", homeRegion, "mcp.agentrq.com"},
+		{"a host of the admin's own", custom, "AGENTRQ.example.com"},
 		{"this region's app host", eu, "eu.app.agentrq.com"},
 		{"the app host of an existing key", home, "app.agentrq.com"},
 		{"a local server's host", local, "localhost"},
 		{"an existing key, in the home region at its own host", homeRegion, "app.agentrq.com"},
 		{"the home region's own host", homeRegion, "US.app.agentrq.com"},
-		{"the domain, in the home region at its own host", homeRegion, "agentrq.com"},
 	} {
 		buf := logs(t)
 		c.h.LicenseKey = c.key
@@ -230,6 +241,11 @@ func TestLicensedInARegion(t *testing.T) {
 		key  string
 	}{
 		{"another domain", eu, "agentrq.example.com"},
+		{"the domain, with no regions", home, "agentrq.com"},
+		{"the domain, with no regions at a host of the admin's own", custom, "example.com"},
+		{"the app's host, with no regions at a host of the admin's own", custom, "app.example.com"},
+		{"the MCP host, with no regions", home, "mcp.agentrq.com"},
+		{"the home region's MCP host, in another region", eu, "mcp.agentrq.com"},
 		{"another region's host", eu, "us.app.agentrq.com"},
 		{"the home host, in another region", eu, "app.agentrq.com"},
 		{"a domain, on a local server", local, "agentrq.com"},
@@ -260,7 +276,7 @@ func TestLicensedInARegion(t *testing.T) {
 		t.Errorf("two keys for other servers: %v", err)
 	}
 	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
-		!strings.Contains(lines[0], `"accepted":["agentrq.com","eu.app.agentrq.com"]`) {
+		!strings.Contains(lines[0], `"accepted":["eu.app.agentrq.com","eu.mcp.agentrq.com","agentrq.com"]`) {
 		t.Errorf("two keys for other servers: logged %q", lines)
 	}
 	// A key that is not this server's own reason to refuse logs nothing here.
@@ -268,25 +284,6 @@ func TestLicensedInARegion(t *testing.T) {
 	eu.LicenseEdition = ""
 	if err := licensed(eu, ""); !errors.Is(err, license.ErrEdition) || buf.Len() != 0 {
 		t.Errorf("no edition: %v, logged %q", err, buf)
-	}
-}
-
-func TestServerNames(t *testing.T) {
-	for _, c := range []struct {
-		h    addon.Host
-		want string
-	}{
-		{addon.Host{Domain: "agentrq.com", Origin: "https://eu.app.agentrq.com"}, "agentrq.com eu.app.agentrq.com"},
-		{addon.Host{Domain: "AgentRQ.com", Origin: "https://agentrq.com"}, "agentrq.com"},
-		{addon.Host{Origin: "http://Localhost:8080"}, "localhost"},
-		{addon.Host{Origin: "%zz"}, ""},
-		// In the home region: its region's host, then the one with no region.
-		{addon.Host{Domain: "agentrq.com", Origin: "https://us.app.agentrq.com",
-			Origins: []string{"https://us.app.agentrq.com", "https://App.agentrq.com:8443", "%zz"}}, "agentrq.com us.app.agentrq.com app.agentrq.com"},
-	} {
-		if got := strings.Join(serverNames(c.h), " "); got != c.want {
-			t.Errorf("serverNames(%+v) = %q, want %q", c.h, got, c.want)
-		}
 	}
 }
 
@@ -356,6 +353,7 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 		DB:             func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
 		NextID:         func() int64 { return next.Add(1) },
 		Origin:         "https://agentrq.example.com",
+		LicenseNames:   []string{"agentrq.example.com"},
 		UserID:         func(c fiber.Ctx) string { return c.Get("X-Test-User") },
 		Caller:         func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
 		Count:          func(context.Context, addon.Count) {},
