@@ -35,6 +35,22 @@
 #   --unlock auto|tpm2|keyfile how it unlocks at boot (auto: tpm2 with a TPM)
 #   --volume-name N            its device-mapper name (default agentrq-rp-pro):
 #                              another only where hosts share a kernel (tests)
+#   --mount M                  where it is mounted (default /srv/agentrq-rp-pro)
+#
+# The host, as for any server that holds many open connections:
+#   --nofile N                 open files per container (default 262144); Docker
+#                              and containerd get the same limit
+#   --tuning yes|no            tune the kernel and the container for many
+#                              connections (default yes; --no-tuning is no, and
+#                              undoes an earlier tuning): deploy/README.md lists
+#                              each setting and why
+#   --operator U               a user put in the docker group, to run docker
+#                              without sudo (as good as root; default none,
+#                              and - takes the last one out)
+#   --firewall yes|no          turn on ufw: only SSH, 80 and 443 come in
+#                              (default yes; --no-firewall is no, which leaves
+#                              ufw as it is)
+#   --no-upgrade               skip upgrading the system's packages first
 #
 # Options (each asked when missing, unless --yes):
 #   --domain D                 the deployment's domain: app.D, mcp.D
@@ -84,6 +100,8 @@ CONF_DIR=/etc/agentrq-rp-pro
 VOLUME_CONF=$CONF_DIR/volume.conf
 VOLUME_BIN=/usr/local/sbin/agentrq-rp-pro-volume
 UNIT_DIR=/etc/systemd/system
+SYSCTL_FILE=/etc/sysctl.d/90-agentrq-rp-pro.conf
+TUNING_PREVIOUS=$CONF_DIR/tuning.previous
 
 say() { printf 'setup: %s\n' "$*" >&2; }
 die() {
@@ -93,14 +111,17 @@ die() {
 
 # ---- options
 
-KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock"
+KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount"
 declare -A OPT=()
-YES=no START=yes
+YES=no START=yes UPGRADE=yes
 while [ $# -gt 0 ]; do
 	k=""
 	case $1 in
 	--yes) YES=yes ;;
 	--no-start) START=no ;;
+	--no-upgrade) UPGRADE=no ;;
+	--no-tuning) OPT[tuning]=no ;;
+	--no-firewall) OPT[firewall]=no ;;
 	-h | --help)
 		sed -n '5,/^$/p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
@@ -130,10 +151,35 @@ if [ -n "$RENDER" ]; then
 	MOUNT=$RENDER
 else
 	[ "$(id -u)" = 0 ] || die "run it as root (sudo), or with --render DIR to only write the files"
-	MOUNT=/srv/agentrq-rp-pro
+	# Set up before: where the volume says. Otherwise asked, once: the
+	# volume is made there.
+	MOUNT=""
+	[ ! -f /etc/agentrq-rp-pro/volume.conf ] || MOUNT=$(sed -n 's/^MOUNT=//p' /etc/agentrq-rp-pro/volume.conf)
+	if [ -z "$MOUNT" ]; then
+		MOUNT=$(opt mount)
+		if [ -z "$MOUNT" ] && interactive; then
+			read -r -p "Where to mount the encrypted volume [/srv/agentrq-rp-pro]: " MOUNT
+		fi
+		MOUNT=${MOUNT:-/srv/agentrq-rp-pro}
+		[[ $MOUNT =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ $MOUNT != */ ]] && [[ $MOUNT != *..* ]] ||
+			die "--mount: $MOUNT is not an absolute path"
+		case $MOUNT in /bin* | /boot* | /dev* | /etc* | /lib* | /proc* | /run* | /sbin* | /sys* | /usr* | /var/lib/docker* | /var/lib/containerd*)
+			die "--mount: $MOUNT is a system directory" ;;
+		esac
+		if [ -d "$MOUNT" ] && ! mountpoint -q "$MOUNT" && [ -n "$(ls -A "$MOUNT")" ]; then
+			die "--mount: $MOUNT has files in it, which the volume would hide: name an empty or new directory"
+		fi
+	elif [ -n "$(opt mount)" ] && [ "$(opt mount)" != "$MOUNT" ]; then
+		die "--mount: the volume is mounted on $MOUNT, set up before; it stays there"
+	fi
 fi
 DIR=$MOUNT/deploy
 DATA=$MOUNT/data
+# With --render, what goes outside the volume lands beside it, to be read.
+if [ -n "$RENDER" ]; then
+	SYSCTL_FILE=$RENDER/host/90-agentrq-rp-pro.conf
+	TUNING_PREVIOUS=$RENDER/host/tuning.previous
+fi
 
 # kv FILE KEY: a KEY=VALUE file's value, or nothing.
 kv() {
@@ -189,6 +235,14 @@ is_label() { [[ $1 =~ ^[a-z][a-z0-9]{0,10}$ ]]; }
 is_label_why() { echo "is not a short lowercase label"; }
 is_host() { [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; }
 is_host_why() { echo "is not a host name or address"; }
+is_nofile() { [[ $1 =~ ^[0-9]{5,8}$ ]] && [ "$1" -ge 65536 ] && [ "$1" -le 16777216 ]; }
+is_nofile_why() { echo "is not a number from 65536 to 16777216"; }
+is_user() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+is_user_why() { echo "is not a user name"; }
+is_size() { [[ $1 =~ ^[0-9]+[GgTt]$ ]]; }
+is_size_why() { echo "is not a size such as 40G"; }
+is_abs() { [[ $1 =~ ^/[^[:space:]]+$ ]]; }
+is_abs_why() { echo "is not an absolute path"; }
 
 # first LINE of a file, without its newline.
 first_line() {
@@ -202,12 +256,27 @@ first_line() {
 has_tpm() { [ -c /dev/tpmrm0 ] || [ -c /dev/tpm0 ]; }
 compose_ok() { docker compose version >/dev/null 2>&1; }
 
+# upgrade: the system's packages, as on any new server (skipped with
+# --no-upgrade, or where there is no apt).
+upgrade() {
+	[ "$UPGRADE" = yes ] && command -v apt-get >/dev/null || return 0
+	if interactive; then
+		local a
+		read -r -p "Upgrade the system's packages first (apt-get upgrade)? [Y/n] " a
+		[[ ! $a =~ ^[Nn] ]] || return 0
+	fi
+	say "upgrading the system's packages"
+	apt-get update -qq >/dev/null || die "apt-get update failed"
+	DEBIAN_FRONTEND=noninteractive apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade >/dev/null ||
+		die "apt-get upgrade failed"
+}
+
 # packages: what this host lacks, installed with apt when it has it.
 packages() {
 	local need=() c
 	declare -A pkg=([cryptsetup]=cryptsetup [mkfs.ext4]=e2fsprogs [e2fsck]=e2fsprogs [dmsetup]=dmsetup
 		[openssl]=openssl [findmnt]=util-linux [fallocate]=util-linux [base64]=coreutils [tar]=tar
-		[systemctl]=systemd)
+		[systemctl]=systemd [sysctl]=procps [usermod]=passwd)
 	for c in "${!pkg[@]}"; do command -v "$c" >/dev/null || need+=("${pkg[$c]}"); done
 	if [ "$1" = tpm2 ] && ! command -v systemd-cryptenroll >/dev/null; then need+=(systemd-cryptsetup); fi
 	if ! command -v docker >/dev/null; then
@@ -238,6 +307,7 @@ keyfile) ;;
 *) die "--unlock: auto, tpm2 or keyfile" ;;
 esac
 if [ -z "$RENDER" ]; then
+	upgrade
 	if [ -f "$VOLUME_CONF" ]; then
 		# Set up before: open the volume, where the earlier answers are.
 		packages "$(kv "$VOLUME_CONF" UNLOCK)"
@@ -290,6 +360,24 @@ REGION_HOME=no
 [ -z "$REGION" ] || ask REGION_HOME "Is $REGION the home region (yes, no)" "$(def REGION_HOME yes)" is_yesno
 ask IMAGE "agentrq-rp-pro image" "$(def IMAGE "$DEFAULT_IMAGE")"
 ask PUBLIC_BIND "Address to publish 80 and 443 on" "$(own PUBLIC_BIND 0.0.0.0)" is_ip
+ask NOFILE "Open files per container (many open connections, with headroom)" "$(own NOFILE 262144)" is_nofile
+ask TUNING "Tune the kernel and the container for many connections (yes, no)" "$(own TUNING yes)" is_yesno
+OLD_OPERATOR=$(saved OPERATOR)
+ask OPERATOR "A user to run docker without sudo, in the docker group, which is as good as root (- for none)" "$(own OPERATOR "")" optional
+[ "$OPERATOR" != - ] || OPERATOR=""
+if [ -n "$OPERATOR" ]; then
+	is_user "$OPERATOR" || die "--operator: $OPERATOR $(is_user_why)"
+	[ -n "$RENDER" ] || getent passwd "$OPERATOR" >/dev/null || die "--operator: there is no user $OPERATOR here"
+fi
+ask FIREWALL "Turn on the firewall (ufw): only SSH, 80 and 443 come in (yes, no)" "$(own FIREWALL yes)" is_yesno
+if [ "$FIREWALL" = yes ] && [ -z "$RENDER" ] && ! command -v ufw >/dev/null && ! command -v apt-get >/dev/null; then
+	die "--firewall yes needs ufw: install it, or give --no-firewall"
+fi
+# Without the tuning, a limit over what one process may have would stop
+# every container from starting.
+if [ "$TUNING" = no ] && [ "$NOFILE" -gt "$(cat /proc/sys/fs/nr_open 2>/dev/null || echo 1048576)" ]; then
+	die "--nofile $NOFILE is over this kernel's fs.nr_open ($(cat /proc/sys/fs/nr_open)): lower it, or keep the tuning, which raises fs.nr_open"
+fi
 ask S3_ENDPOINT "S3 endpoint (https://s3.<region>.amazonaws.com, or your S3's)" "$(def S3_ENDPOINT "")" is_url
 ask S3_REGION "S3 region" "$(def S3_REGION us-east-1)"
 ask S3_BUCKET "S3 bucket" "$(def S3_BUCKET "")"
@@ -488,18 +576,11 @@ create_volume() {
 		fi
 		wipefs -a "$src" >/dev/null
 	else
-		src=$(opt volume-file)
-		src=${src:-/agentrq-rp-pro.img}
+		src=$VOLUME_FILE
 		[ ! -e "$src" ] || die "$src exists, and no setup names it: move it away, or give another --volume-file"
 		[ -d "$(dirname "$src")" ] || install -d -m 0700 "$(dirname "$src")"
 		free=$(df -P -BG "$(dirname "$src")" | awk 'NR == 2 { sub("G", "", $4); print $4 }')
-		if [ -n "$(opt volume-size)" ]; then
-			size=$(size_g "$(opt volume-size)") || die "--volume-size: $(opt volume-size) is not a size such as 40G"
-		else
-			size=$((free * 40 / 100))
-			[ "$size" -ge 10 ] || size=10
-			[ "$size" -le 200 ] || size=200
-		fi
+		size=$(size_g "$VOLUME_SIZE") || die "--volume-size: $VOLUME_SIZE is not a size such as 40G"
 		[ "$size" -ge 1 ] || die "--volume-size: at least 1G"
 		[ $((free - size)) -ge 2 ] || die "a ${size}G volume would leave less than 2G free in $(dirname "$src") (${free}G free): give a smaller --volume-size"
 		say "creating $src (${size}G)"
@@ -548,6 +629,217 @@ EOF
 	fi
 }
 
+# ---- the tuning
+
+# host_tuning: key|target|why, for what only the host can set: the limits no
+# container can raise, and Docker's connection tracking.
+host_tuning() {
+	echo "fs.nr_open|$NOFILE|the most open files one process may ask for: at least the containers' limit"
+	echo "fs.file-max|$((NOFILE * 4))|open files on the whole host: room for every container at its limit"
+	if [ -r /proc/sys/net/netfilter/nf_conntrack_max ]; then
+		echo "net.netfilter.nf_conntrack_max|524288|Docker's NAT tracks every connection to a published port: room for 250,000 at once"
+	fi
+}
+# container_tuning: key|value|why, for the agentrq-rp-pro container's own
+# network namespace. It is on a bridge, so that agentrq-pro's ports stay
+# unpublished, and the host's TCP settings never reach it.
+container_tuning() {
+	cat <<'TUNING'
+net.core.somaxconn|8192|the accept queue: after a restart every client reconnects at once (default 4096)
+net.ipv4.tcp_max_syn_backlog|8192|the half-open connections such a burst queues (default 128 to 4096, by memory)
+net.ipv4.ip_local_port_range|10240 65535|the proxy dials agentrq-pro on loopback for each stream: 55,000 source ports, not 28,000; every port the container listens on is under 10240
+net.ipv4.tcp_tw_reuse|1|reuse TIME-WAIT ports for new outgoing connections, to agentrq-pro and Postgres
+net.ipv4.tcp_fin_timeout|15|free a closed stream's FIN-WAIT-2 socket after 15 s, not 60
+net.ipv4.tcp_keepalive_time|120|the first keepalive probe after 120 s idle, under the proxy's 150 s idle limit (default 7200)
+net.ipv4.tcp_keepalive_intvl|15|then one every 15 s (default 75)
+net.ipv4.tcp_keepalive_probes|4|and a dead client dropped after 4 unanswered (default 9)
+net.ipv4.tcp_rmem|4096 131072 6291456|receive buffers: the most autotuning may grow a busy stream to
+TUNING
+}
+sysctl_now() {
+	local v
+	v=$(cat "/proc/sys/${1//.//}" 2>/dev/null) || return 0
+	printf '%s' "${v//$'\t'/ }"
+}
+# host_rows: key|now|value|kept|why. A limit is only ever raised: kept when
+# the host had at least the target before the first tuning (recorded in
+# TUNING_PREVIOUS), and then left as it is.
+host_rows() {
+	local k t why now before
+	while IFS='|' read -r k t why; do
+		now=$(sysctl_now "$k")
+		before=$(kv "$TUNING_PREVIOUS" "$k")
+		[ -n "$before" ] || before=$now
+		if [ -n "$before" ] && [ "$before" -ge "$t" ] 2>/dev/null; then
+			printf '%s|%s|%s|yes|%s\n' "$k" "$now" "$before" "$why"
+		else
+			printf '%s|%s|%s|no|%s\n' "$k" "$now" "$t" "$why"
+		fi
+	done < <(host_tuning)
+}
+show_tuning() {
+	local k now v kept why
+	printf '  %-34s %-22s %s\n' "on the host" now "will be" >&2
+	while IFS='|' read -r k now v kept why; do
+		printf '  %-34s %-22s %s\n' "$k" "${now:--}" "$([ "$kept" = yes ] && echo "kept: the host has as much" || echo "$v")" >&2
+	done < <(host_rows)
+	printf '  %s\n' "in the agentrq-rp-pro container" >&2
+	while IFS='|' read -r k v why; do
+		printf '  %-34s %-22s %s\n' "$k" "(kernel default)" "$v" >&2
+	done < <(container_tuning)
+	echo >&2
+}
+# apply_host_tuning: the drop-in, with the host's values before the first
+# tuning recorded once, so that --no-tuning can put them back.
+apply_host_tuning() {
+	local k now v kept why failed
+	mkdir -p "$(dirname "$SYSCTL_FILE")" "$(dirname "$TUNING_PREVIOUS")"
+	if [ ! -f "$TUNING_PREVIOUS" ]; then
+		{
+			echo "# Written by setup.sh: the host's values before its first tuning."
+			while IFS='|' read -r k now v kept why; do
+				[ -z "$now" ] || printf '%s=%s\n' "$k" "$now"
+			done < <(host_rows)
+		} | writef "$TUNING_PREVIOUS" 0644
+	fi
+	{
+		echo "# Written by setup.sh for agentrq-rp-pro: many open connections. A limit is"
+		echo "# only ever raised. setup.sh --no-tuning removes this file and puts back"
+		echo "# what the host had ($TUNING_PREVIOUS). The container's own TCP"
+		echo "# settings are in tuning.yaml, beside compose.yaml."
+		while IFS='|' read -r k now v kept why; do
+			if [ "$kept" = yes ]; then
+				printf '\n# kept as the host has it (%s): %s\n' "$now" "$k"
+			else
+				printf '\n# %s\n%s = %s\n' "$why" "$k" "$v"
+			fi
+		done < <(host_rows)
+	} | writef "$SYSCTL_FILE" 0644
+	[ -z "$RENDER" ] || return 0
+	failed=$(sysctl -q -p "$SYSCTL_FILE" 2>&1 >/dev/null || true)
+	[ -z "$failed" ] || say "tuning: not all applied here (a container cannot set host-wide values): $failed"
+}
+undo_host_tuning() {
+	[ -f "$SYSCTL_FILE" ] || [ -f "$TUNING_PREVIOUS" ] || return 0
+	local line
+	if [ -z "$RENDER" ] && [ -f "$TUNING_PREVIOUS" ]; then
+		while IFS= read -r line; do
+			case $line in '#'* | '') continue ;; esac
+			sysctl -q -w "$line" >/dev/null 2>&1 || say "tuning: could not put back $line"
+		done <"$TUNING_PREVIOUS"
+	fi
+	rm -f "$SYSCTL_FILE" "$TUNING_PREVIOUS"
+	say "tuning: undone, the host's earlier values put back"
+}
+
+# ---- the firewall
+
+# ssh_session_port: the port this SSH session came in on, from the nearest
+# process above with SSH_CONNECTION (sudo drops it from its own
+# environment); nothing when it is not over SSH.
+ssh_session_port() {
+	local pid=$$ n=0 c
+	while [ "$pid" -gt 1 ] 2>/dev/null && [ "$n" -lt 40 ]; do
+		c=$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p' | head -n 1)
+		if [ -n "$c" ]; then
+			awk '{ print $4 }' <<<"$c"
+			return 0
+		fi
+		pid=$(awk '$1 == "PPid:" { print $2 }' "/proc/$pid/status" 2>/dev/null)
+		n=$((n + 1))
+	done
+}
+# ssh_ports: every port SSH may come in on, one a line: what sshd and its
+# socket listen on, and this session's; 22 when nothing says.
+ssh_ports() {
+	{
+		sshd -T 2>/dev/null | awk '$1 == "port" { print $2 }'
+		systemctl show -p Listen --value ssh.socket 2>/dev/null | grep -oE '[0-9]+ \(Stream\)' | cut -d' ' -f1
+		ssh_session_port
+	} | grep -E '^[0-9]+$' | sort -un | grep . || echo 22
+}
+# firewall_rules: port/proto|why, for every way in. The why is ufw's rule
+# comment, which refuses a quote.
+firewall_rules() {
+	local p
+	for p in $(ssh_ports); do echo "$p/tcp|SSH"; done
+	echo "80/tcp|HTTP-01 challenges, and the redirect to https"
+	echo "443/tcp|https"
+}
+# firewall: ufw on, with SSH, 80 and 443 in. An active ufw keeps its rules;
+# these are added. Docker publishes 80 and 443 (and a leader's 5432, on its
+# private address, for its follower) through its own rules, ahead of ufw's:
+# agentrq-pro's ports are never published, so nothing else gets in.
+firewall() {
+	[ "$FIREWALL" = yes ] || return 0
+	local rule why
+	if [ -n "$RENDER" ]; then
+		install -d -m 0755 "$RENDER/host"
+		firewall_rules | writef "$RENDER/host/firewall.rules" 0644
+		return 0
+	fi
+	if ! command -v ufw >/dev/null; then
+		say "installing ufw"
+		DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null || die "apt-get could not install ufw"
+	fi
+	if grep -q '^Status: active' <<<"$(ufw status 2>/dev/null)"; then
+		say "firewall: ufw is already on; adding SSH, 80 and 443 to its rules"
+	else
+		ufw default deny incoming >/dev/null
+		ufw default allow outgoing >/dev/null
+	fi
+	while IFS='|' read -r rule why; do
+		ufw allow "$rule" comment "agentrq-rp-pro: $why" >/dev/null
+	done < <(firewall_rules)
+	ufw --force enable >/dev/null
+	say "firewall: on, in: $(firewall_rules | cut -d'|' -f1 | paste -sd' ' -)"
+}
+
+# ---- what will happen, and the go-ahead
+
+VOLUME_FILE="" VOLUME_SIZE=""
+if [ -z "$RENDER" ] && [ ! -f "$VOLUME_CONF" ] && [ -z "$(opt volume-device)" ]; then
+	ask VOLUME_FILE "The encrypted volume's file" /agentrq-rp-pro.img is_abs
+	[ ! -e "$VOLUME_FILE" ] || die "$VOLUME_FILE exists, and no setup names it: move it away, or give another --volume-file"
+	d=$(dirname "$VOLUME_FILE")
+	while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+	free=$(df -P -BG "$d" | awk 'NR == 2 { sub("G", "", $4); print $4 }')
+	size=$((free * 40 / 100))
+	[ "$size" -ge 10 ] || size=10
+	[ "$size" -le 200 ] || size=200
+	ask VOLUME_SIZE "Its size (${free}G free in $d)" "${size}G" is_size
+fi
+if interactive; then
+	{
+		echo
+		echo "  This host:      database $DB${LEADER:+, following $LEADER}${FOLLOWER_ADDR:+, followed by $FOLLOWER_ADDR}"
+		echo "  Serves:         https://${REGION:+$REGION.}app.$DOMAIN, with a certificate from $ACME_DIRECTORY"
+		echo "  Image:          $IMAGE"
+		echo "  Mounted on:     $MOUNT"
+		if [ -n "$RENDER" ]; then
+			echo "  Volume:         none (--render)"
+		elif [ -f "$VOLUME_CONF" ]; then
+			echo "  Volume:         the one set up before ($(kv "$VOLUME_CONF" SOURCE))"
+		elif [ -n "$(opt volume-device)" ]; then
+			echo "  Volume:         $(opt volume-device), ERASED, unlocked by $UNLOCK"
+		else
+			echo "  Volume:         $VOLUME_FILE, $VOLUME_SIZE, unlocked by $UNLOCK"
+		fi
+		echo "  Open files:     $NOFILE per container"
+		echo "  Docker group:   ${OPERATOR:-nobody added}"
+		echo "  Tuning:         $TUNING"
+		if [ "$FIREWALL" = yes ]; then
+			echo "  Firewall:       ufw on; in: $(firewall_rules | cut -d'|' -f1 | paste -sd' ' -)"
+		else
+			echo "  Firewall:       ufw left as it is"
+		fi
+		echo
+	} >&2
+	[ "$TUNING" = no ] || show_tuning
+	read -r -p "Go on? [y/N] " a
+	[[ $a =~ ^[Yy] ]] || die "stopped; nothing else changed"
+fi
+
 if [ -z "$RENDER" ] && [ ! -f "$VOLUME_CONF" ]; then
 	create_volume
 fi
@@ -573,7 +865,7 @@ chmod 0755 "$DIR" "$DIR/pg" "$DIR/pgbouncer"
 
 {
 	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
-	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
+	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
 		envline "$k" "${!k}"
 	done
 	[ "$(saved PROMOTED)" != yes ] || envline PROMOTED yes
@@ -605,7 +897,8 @@ follower)
 external) if [ "$PG_TLS" = off ]; then profiles=app; else profiles=dbtls,app; fi ;;
 esac
 compose_files=compose.yaml
-[ -z "$FOLLOWER_ADDR" ] || compose_files=compose.yaml:db-publish.yaml
+[ -z "$FOLLOWER_ADDR" ] || compose_files=$compose_files:db-publish.yaml
+[ "$TUNING" = no ] || compose_files=$compose_files:tuning.yaml
 {
 	echo "# Written by setup.sh: what compose reads; no secret."
 	envline COMPOSE_PROJECT_NAME agentrq
@@ -616,6 +909,7 @@ compose_files=compose.yaml
 	envline PGBOUNCER_IMAGE "$PGBOUNCER_IMAGE"
 	envline DATA_DIR "$DATA"
 	envline PUBLIC_BIND "$PUBLIC_BIND"
+	envline NOFILE "$NOFILE"
 } | writef "$DIR/.env" 0644
 install -m 0644 "$HERE/compose.yaml" "$DIR/compose.yaml"
 install -m 0755 "$HERE/ctl.sh" "$DIR/ctl.sh"
@@ -629,6 +923,23 @@ if [ -n "$FOLLOWER_ADDR" ]; then
 	} | writef "$DIR/db-publish.yaml" 0644
 else
 	rm -f "$DIR/db-publish.yaml"
+fi
+if [ "$TUNING" = yes ]; then
+	{
+		echo "# Written by setup.sh: the agentrq-rp-pro container's own TCP settings, for"
+		echo "# many open connections (deploy/README.md, \"Tuning\"). setup.sh --no-tuning"
+		echo "# removes it."
+		echo "services:"
+		echo "  app:"
+		echo "    sysctls:"
+		while IFS='|' read -r k v why; do
+			printf '      # %s\n      %s: "%s"\n' "$why" "$k" "$v"
+		done < <(container_tuning)
+	} | writef "$DIR/tuning.yaml" 0644
+	apply_host_tuning
+else
+	rm -f "$DIR/tuning.yaml"
+	undo_host_tuning
 fi
 
 # The proxy's environment. The proxy keeps every AGENTRQ_RP_ variable to
@@ -767,7 +1078,11 @@ if [ "$DB" = external ] && [ "$PG_TLS" != off ]; then
 fi
 
 say "wrote $DIR (database: $DB, profiles: $profiles)"
-[ -z "$RENDER" ] || exit 0
+if [ -n "$RENDER" ]; then
+	rm -f "$RENDER/host/firewall.rules"
+	firewall
+	exit 0
+fi
 
 # ---- the host: boot order, and Docker's state on the volume
 
@@ -830,6 +1145,7 @@ After=agentrq-rp-pro-volume.service
 
 [Service]
 ExecStartPre=$VOLUME_BIN check-bind $svc
+LimitNOFILE=$NOFILE
 EOF
 	done
 	ln -sfn "$DIR/ctl.sh" /usr/local/sbin/agentrq-rp-pro
@@ -856,15 +1172,33 @@ docker_state() {
 	if ! "$VOLUME_BIN" check-bind docker 2>/dev/null || ! "$VOLUME_BIN" check-bind containerd 2>/dev/null; then
 		systemctl stop docker.socket docker.service containerd.service 2>/dev/null || true
 	fi
+	# A new open-files limit reaches Docker only when it starts again.
+	local pid
+	pid=$(systemctl show -p MainPID --value docker.service 2>/dev/null || true)
+	if [ "${pid:-0}" != 0 ] && [ "$(awk '$1 == "Max" && $2 == "open" { print $4 }' "/proc/$pid/limits" 2>/dev/null)" != "$NOFILE" ]; then
+		say "Docker restarts, for its open-files limit of $NOFILE"
+		systemctl stop docker.socket docker.service containerd.service 2>/dev/null || true
+	fi
 	systemctl start agentrq-rp-pro-volume.service
 	"$VOLUME_BIN" open
 	systemctl start containerd.service 2>/dev/null || true
-	systemctl start docker.service
+	systemctl start docker.socket docker.service
 	compose_ok || die "Docker did not start on the volume: systemctl status docker"
+}
+
+# operator: the docker group, which is as good as root, for one user.
+operator() {
+	if [ -n "$OLD_OPERATOR" ] && [ "$OLD_OPERATOR" != "$OPERATOR" ] && grep -qw docker <<<"$(id -nG "$OLD_OPERATOR" 2>/dev/null)"; then
+		gpasswd -d "$OLD_OPERATOR" docker >/dev/null && say "operator: $OLD_OPERATOR is out of the docker group"
+	fi
+	[ -n "$OPERATOR" ] || return 0
+	usermod -aG docker "$OPERATOR" && say "operator: $OPERATOR is in the docker group (from their next login)"
 }
 
 units
 docker_state
+operator
+firewall
 if [ "$START" = no ]; then
 	say "not started (--no-start): agentrq-rp-pro up starts it"
 	exit 0

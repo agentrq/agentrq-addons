@@ -50,8 +50,9 @@ sudo ./setup.sh \
 ```
 
 Leave out any answer and setup.sh asks for it; with `--yes` it never asks,
-and a missing answer is an error. It prints the encrypted volume's
-**recovery passphrase** once: write it down. Then:
+and a missing answer is an error. Before it changes anything it shows what
+it will do, the kernel settings included, and asks to go on. It prints the
+encrypted volume's **recovery passphrase** once: write it down. Then:
 
 ```sh
 agentrq-rp-pro status     # the containers, and the proxy's readiness
@@ -118,10 +119,64 @@ private bridge instead, and PgBouncer connects to the database over TLS.
 Without that flag, agentrq-pro connects to the database directly. The
 database needs Postgres 14 or later.
 
+## The server
+
+setup.sh prepares the server as for any that holds many open connections.
+Each of these is asked, and kept for the next run:
+
+| Question | Flag | Default |
+|---|---|---|
+| Upgrade the system's packages first | `--no-upgrade` skips it | yes |
+| Where the encrypted volume is mounted (asked once) | `--mount` | `/srv/agentrq-rp-pro` |
+| Its file, and its size | `--volume-file`, `--volume-size` | `/agentrq-rp-pro.img`, 40% of the free space |
+| Open files per container | `--nofile` | 262144 |
+| Tune the kernel and the container | `--tuning yes\|no`, `--no-tuning` | yes |
+| A user to run docker without sudo | `--operator` (`-` for none) | none |
+| Turn on the firewall | `--firewall yes\|no`, `--no-firewall` | yes |
+
+**Open files.** Every container gets `--nofile` open files, and so do Docker
+and containerd themselves (`LimitNOFILE` in their drop-ins). Docker restarts
+when the limit changes.
+
+**Tuning.** agentrq-rp-pro runs on a Docker bridge, so that agentrq-pro's
+ports stay unpublished, and its network settings are its own: the host's TCP
+settings never reach it. Its TCP settings are in `deploy/tuning.yaml`, which
+compose adds to the app:
+
+| Setting | Value | Why |
+|---|---|---|
+| `net.core.somaxconn` | 8192 | the accept queue: after a restart every client reconnects at once (default 4096) |
+| `net.ipv4.tcp_max_syn_backlog` | 8192 | the half-open connections such a burst queues |
+| `net.ipv4.ip_local_port_range` | 10240 65535 | the proxy dials agentrq-pro on loopback for each stream: 55,000 source ports, not 28,000 |
+| `net.ipv4.tcp_tw_reuse` | 1 | reuse TIME-WAIT ports for new outgoing connections |
+| `net.ipv4.tcp_fin_timeout` | 15 | free a closed stream's FIN-WAIT-2 socket after 15 s, not 60 |
+| `net.ipv4.tcp_keepalive_time`, `_intvl`, `_probes` | 120, 15, 4 | find a dead client in three minutes, not two hours; the first probe comes under the proxy's 150 s idle limit |
+| `net.ipv4.tcp_rmem` | 4096 131072 6291456 | the most autotuning may grow a busy stream's buffer to |
+
+The host keeps what no container can set, in
+`/etc/sysctl.d/90-agentrq-rp-pro.conf`: `fs.nr_open` (at least `--nofile`),
+`fs.file-max` (four times it) and `net.netfilter.nf_conntrack_max` (524288:
+Docker's NAT tracks every connection to a published port). These limits are
+only raised. Where the host already has as much, the drop-in says so and
+leaves it alone. The host's values from before the first tuning are kept in
+`/etc/agentrq-rp-pro/tuning.previous`. `--no-tuning` removes both files and the
+container's settings, and puts those values back.
+
+**Operator.** That user joins the `docker` group, which is as good as root,
+from their next login. `--operator -` takes them out again.
+
+**Firewall.** ufw denies what comes in except SSH, 80 and 443. The SSH ports
+are those sshd and its socket listen on, plus the port of the session you run
+setup.sh from. An ufw already on keeps its rules, and these are added. Docker's
+published ports pass through Docker's own rules, ahead of ufw's. That is why
+only 80 and 443 are published (plus, on a leader with a follower, 5432 on its
+private address), and agentrq-pro's ports never are. `--no-firewall` leaves
+ufw as it is.
+
 ## The encrypted volume
 
 Everything the server keeps sits on a LUKS2 volume mounted on
-`/srv/agentrq-rp-pro`: the database, the env files with every secret, the
+`/srv/agentrq-rp-pro` (`--mount`): the database, the env files with every secret, the
 licence key, and Docker's own state (`/var/lib/docker` and
 `/var/lib/containerd`), because a container's environment is written there.
 By default the volume is a file, `/agentrq-rp-pro.img`, sized at 40% of the
@@ -170,11 +225,13 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 
 | Where | What |
 |---|---|
-| `/srv/agentrq-rp-pro/deploy/` | the compose project: `compose.yaml`, `.env`, `rp.env` (the proxy's), `pro.env` (agentrq-pro's), `cert.env` (the renewer's), `postgres.env`, `setup.env` (your answers), `secrets.env` (the secrets setup.sh made), `licence.key`, `pg/`, `pgbouncer/`, `ctl.sh` |
+| `/srv/agentrq-rp-pro/deploy/` | the compose project: `compose.yaml`, `tuning.yaml` (the app's TCP settings), `.env`, `rp.env` (the proxy's), `pro.env` (agentrq-pro's), `cert.env` (the renewer's), `postgres.env`, `setup.env` (your answers), `secrets.env` (the secrets setup.sh made), `licence.key`, `pg/`, `pgbouncer/`, `ctl.sh` |
 | `/srv/agentrq-rp-pro/data/postgres` | the database |
 | `/usr/local/sbin/agentrq-rp-pro` | `ctl.sh` |
 | `/usr/local/sbin/agentrq-rp-pro-volume` | opens and closes the volume (`volume.sh`) |
-| `/etc/agentrq-rp-pro/` | `volume.conf`, `keys/volume.key` |
+| `/etc/agentrq-rp-pro/` | `volume.conf`, `keys/volume.key`, `tuning.previous` (the host's limits before the tuning) |
+| `/etc/sysctl.d/90-agentrq-rp-pro.conf` | the host's limits |
+| `/etc/systemd/system/{docker,containerd}.service.d/10-agentrq-rp-pro.conf` | the volume first, and `LimitNOFILE` |
 
 Keep a copy of `secrets.env` somewhere safe. `WORKSPACE_TOKEN_KEY` encrypts
 agentrq's settings in the database, so a database restored without it cannot
@@ -191,7 +248,14 @@ be read. To run an existing database under this kit, give its secrets with
 - `test/e2e.sh` runs everything end to end on two servers booted as servers
   boot (systemd, in privileged containers), with a MinIO bucket and Pebble,
   Let's Encrypt's test CA. It checks:
-  - setup.sh itself, with its packages, the volume and Docker's state on it;
+  - setup.sh itself, with its packages (upgraded first), the volume and Docker's state on it;
+  - the open-files limit in Docker, containerd and the app, the app's TCP
+    settings in its own namespace, `--no-tuning` undoing them, and a new
+    limit restarting Docker;
+  - the firewall: SSH, 80 and 443 in, and a port it does not list closed
+    from outside while open on the server;
+  - the operator running docker without sudo, and the follower's volume on
+    another `--mount`;
   - the certificate issued and served, and agentrq-pro's ports unreachable;
   - a reboot, and Docker refusing to start without the keyfile;
   - the follower copying and streaming over TLS, and a failover by
