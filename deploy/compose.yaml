@@ -12,7 +12,8 @@
 # pgbouncer/, licence.key, acme-ca.pem) and runs it; ctl.sh runs it after.
 # Never by hand on a fresh host. In .env, COMPOSE_PROFILES says what runs
 # here: app (the image and its renewer), leader, follower, dbtls; and
-# COMPOSE_FILE adds db-publish.yaml on a leader with a follower.
+# COMPOSE_FILE adds db-publish.yaml on a leader with a follower, and
+# tuning.yaml, the app's own TCP settings, unless setup.sh --no-tuning.
 #
 # The database is `db` on the bridge whatever runs it, so agentrq-pro's
 # settings never change, even when a follower is promoted.
@@ -29,8 +30,8 @@ x-logging: &logging
 x-nofile: &nofile
   ulimits:
     nofile:
-      soft: 262144
-      hard: 262144
+      soft: ${NOFILE:-262144}
+      hard: ${NOFILE:-262144}
 
 x-postgres: &postgres
   image: ${POSTGRES_IMAGE:?run setup.sh}

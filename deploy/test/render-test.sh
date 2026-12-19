@@ -61,7 +61,7 @@ R=$T/leader
 "$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "leader: setup.sh failed"
 D=$R/deploy
 check "leader: profiles leader,app" test "$(kv "$D/.env" COMPOSE_PROFILES)" = leader,app
-check "leader: compose.yaml alone" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml
+check "leader: compose.yaml with the container's tuning" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:tuning.yaml
 check "leader: no db-publish.yaml" test ! -e "$D/db-publish.yaml"
 check "leader: the database on the volume" test "$(kv "$D/.env" DATA_DIR)" = "$R/data"
 check "leader: the default image" test "$(kv "$D/.env" RP_PRO_IMAGE)" = docker.io/agentrq/agentrq-rp-pro:latest
@@ -97,6 +97,23 @@ check "leader: no replication in pg_hba" hasnt "$D/pg/pg_hba.conf" replication
 check "leader: agentrq on the bridge only" has "$D/pg/pg_hba.conf" '^host *all *agentrq *samenet *scram-sha-256$'
 check "leader: the server's key and certificate" bash -c "openssl x509 -noout -in '$D/pg/server.crt' && [ \$(stat -c %a '$D/pg/server.key') = 600 ]"
 check "leader: compose reads it" compose_ok "$D"
+check "leader: 262144 open files by default" test "$(kv "$D/.env" NOFILE)" = 262144
+check "leader: the container's nine TCP settings" bash -c "[ \$(grep -c '^      net\.' '$D/tuning.yaml') = 9 ]"
+check "leader: a port range above every port it listens on" has "$D/tuning.yaml" '^      net.ipv4.ip_local_port_range: "10240 65535"$'
+check "leader: keepalives under the proxy's idle limit" has "$D/tuning.yaml" '^      net.ipv4.tcp_keepalive_time: "120"$'
+merged() {
+	local c
+	cd "$D" && { docker compose version >/dev/null 2>&1 || return 0; } && c=$(docker compose config) &&
+		grep -q 'net.core.somaxconn: "8192"' <<<"$c" && grep -q 'net.ipv4.ip_unprivileged_port_start: "0"' <<<"$c"
+}
+check "leader: compose merges them with the image's own" merged
+check "leader: the host's drop-in" test -s "$R/host/90-agentrq-rp-pro.conf"
+check "leader: fs.nr_open at least the containers' limit" bash -c "grep -qE '^fs.nr_open = 262144\$|^# kept as the host has it \(([0-9]+)\): fs.nr_open\$' '$R/host/90-agentrq-rp-pro.conf'"
+check "leader: a limit the host has is kept, never lowered" bash -c "now=\$(cat /proc/sys/fs/file-max); [ \$now -lt 1048576 ] || grep -q '^# kept as the host has it (' '$R/host/90-agentrq-rp-pro.conf'"
+check "leader: the host's earlier values recorded" bash -c "grep -q '^fs.file-max=' '$R/host/tuning.previous'"
+check "leader: the firewall lets in 80 and 443" bash -c "grep -q '^80/tcp|' '$R/host/firewall.rules' && grep -q '^443/tcp|' '$R/host/firewall.rules'"
+check "leader: and SSH" has "$R/host/firewall.rules" '^[0-9]+/tcp\|SSH$'
+check "leader: and nothing else" test "$(grep -c . "$R/host/firewall.rules")" = "$(($(grep -c '|SSH$' "$R/host/firewall.rules") + 2))"
 secrets1=$(cat "$D/secrets.env")
 crt1=$(cat "$D/pg/server.crt")
 # Again, with no answer: the last ones, and the same secrets.
@@ -104,14 +121,31 @@ crt1=$(cat "$D/pg/server.crt")
 check "leader again: the secrets kept" test "$(cat "$D/secrets.env")" = "$secrets1"
 check "leader again: the certificate kept" test "$(cat "$D/pg/server.crt")" = "$crt1"
 check "leader again: the answers kept" test "$(kv "$D/setup.env" DOMAIN)" = example.test
+check "leader again: the tuning kept" test -s "$D/tuning.yaml"
+prev1=$(cat "$R/host/tuning.previous")
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "leader: a third run failed"
+check "leader again: the earlier values recorded once" test "$(cat "$R/host/tuning.previous")" = "$prev1"
+"$SETUP" --render "$R" --yes --no-tuning </dev/null >/dev/null 2>&1 || fail "leader: --no-tuning failed"
+check "leader --no-tuning: the container's settings gone" bash -c "[ ! -e '$D/tuning.yaml' ] && [ \"\$(grep '^COMPOSE_FILE=' '$D/.env')\" = COMPOSE_FILE=compose.yaml ]"
+check "leader --no-tuning: the host's drop-in and record gone" bash -c "[ ! -e '$R/host/90-agentrq-rp-pro.conf' ] && [ ! -e '$R/host/tuning.previous' ]"
+check "leader --no-tuning: remembered" test "$(kv "$D/setup.env" TUNING)" = no
+check "leader --no-tuning: compose reads it" compose_ok "$D"
+"$SETUP" --render "$R" --yes --no-firewall --operator ops </dev/null >/dev/null 2>&1 || fail "leader: --no-firewall failed"
+check "leader --no-firewall: no rules, remembered" bash -c "[ ! -e '$R/host/firewall.rules' ] && grep -qx 'FIREWALL=no' '$D/setup.env'"
+check "leader: an operator remembered" test "$(kv "$D/setup.env" OPERATOR)" = ops
+"$SETUP" --render "$R" --yes --operator - </dev/null >/dev/null 2>&1 || fail "leader: --operator - failed"
+check "leader: --operator - forgets it" test -z "$(kv "$D/setup.env" OPERATOR)"
+check "leader: the firewall stays off" test "$(kv "$D/setup.env" FIREWALL)" = no
 
 # ---- a leader with a follower
 R=$T/leader2
-"$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 \
+"$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 --nofile 524288 \
 	--acme-directory https://pebble.test/dir --acme-ca-certs "$T/ca.crt" --s3-path-style on \
 	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>&1 || fail "leader2: setup.sh failed"
 D=$R/deploy
-check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml
+check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml:tuning.yaml
+check "leader2: its open files" test "$(kv "$D/.env" NOFILE)" = 524288
+check "leader2: compose gives the container that limit" bash -c "cd '$D' && docker compose version >/dev/null 2>&1 || exit 0; docker compose config | grep -A2 'nofile:' | grep -q 'soft: 524288'"
 check "leader2: published on the private address only" has "$D/db-publish.yaml" '"10.0.0.11:5432:5432"'
 check "leader2: the follower alone may replicate, over TLS" has "$D/pg/pg_hba.conf" '^hostssl *replication *replicator *10.0.0.12/32 *scram-sha-256$'
 check "leader2: the test CA" bash -c "grep -q '^AGENTRQ_RP_ACME_CA_CERTS=/run/agentrq/acme-ca.pem$' '$D/cert.env' && cmp -s '$D/acme-ca.pem' '$T/ca.crt'"
@@ -138,6 +172,7 @@ check "follower: the leader from the bundle" test "$(kv "$D/postgres.env" LEADER
 check "follower: the replication password" test "$(kv "$D/postgres.env" REPLICATION_PASSWORD)" = "$(kv "$T/leader2/deploy/secrets.env" REPLICATION_PASSWORD)"
 check "follower: its entrypoint" test -s "$D/pg/follower-entrypoint.sh"
 check "follower: never published" test ! -e "$D/db-publish.yaml"
+check "follower: its own open files, not the leader's" test "$(kv "$D/.env" NOFILE)" = 262144
 check "follower: compose reads it" compose_ok "$D"
 refuses "follower: promote is not the leader's" "promote is a follower's" "$T/leader/deploy/ctl.sh" promote
 
@@ -191,6 +226,9 @@ refuses "a follower without a bundle" "needs --join-bundle-file" "$SETUP" --rend
 refuses "a pro licence without its edition" "pro-licence-edition is needed" "$SETUP" --render "$T/x8" "${common[@]}" --pro-licence-key-file "$T/s3-ak"
 refuses "a domain in capitals" "lowercase DNS name" "$SETUP" --render "$T/x9" "${common[@]}" --domain Example.test
 refuses "not a bundle" "not a bundle" "$SETUP" --render "$T/x10" --yes --join-bundle-file "$T/ca.crt"
+refuses "too few open files" "65536 to 16777216" "$SETUP" --render "$T/x12" "${common[@]}" --nofile 1024
+refuses "a user name that is not one" "is not a user name" "$SETUP" --render "$T/x13" "${common[@]}" --operator 'Bad User'
+refuses "tuning neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x14" "${common[@]}" --tuning maybe
 refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETUP" --yes
 
 echo
