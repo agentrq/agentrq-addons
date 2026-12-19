@@ -155,6 +155,15 @@ edition, this one as `pro_version`.
   checks pass, which releases the next patch. When a check fails it stays
   open, and nothing ships on that release until the add-ons are fixed on its
   branch. A daily run catches a release it missed.
+- **`agentrq-rp-pro` ships with every release**: the image with the
+  agentrq-rp proxy in front, which runs agentrq-pro on loopback and is the
+  only way in. After the `agentrq-pro` image is out, the release job adds
+  the latest agentrq-rp release's binary to it, from that release's
+  published image and by the recipe it carries, and pushes
+  `agentrq-rp-pro:<version>-rp<agentrq-rp version>`, `:<version>` (both
+  without the v) and `latest`. Nothing of agentrq-rp is built or kept here;
+  how to run it is agentrq-rp's README ("One image with agentrq-pro"). A
+  failure there leaves the release as it is.
 - **The desktop app builds the add-ons' screens in**, from the release on
   the agentrq version it pairs with: each release tells agentrq-desktop it is
   out, and its Follow agentrq workflow pairs with it.

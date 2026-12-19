@@ -42,6 +42,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # For the agentrq-rp-pro job: the version released, and its image.
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,6 +122,7 @@ jobs:
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0 AND (AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial)
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -162,3 +167,99 @@ jobs:
           fi
           gh api repos/agentrq/agentrq-desktop/dispatches -f event_type=agentrq-pro-release -f "client_payload[tag]=$TAG"
           echo "Told agentrq-desktop of $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  # The image that ships agentrq-pro beside the agentrq-rp proxy, which runs
+  # it on loopback and is the only way in (agentrq-rp's README, "One image
+  # with agentrq-pro"): this release with the latest agentrq-rp release's
+  # binary added, by the recipe that agentrq-rp image carries
+  # (/usr/share/agentrq-rp/rp-pro.Dockerfile), both images pinned by digest.
+  # Nothing of agentrq-rp is built or kept here. Tagged <pro>-rp<rp>, <pro>
+  # (without its v) and latest: agentrq-rp-pro:0.3.27-rp0.5.0. A failure here
+  # leaves this release as it is, and agentrq-rp-pro:latest on the last good
+  # image; agentrq-rp's own releases build it too.
+  rp-pro:
+    name: agentrq-rp-pro image
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Take agentrq-rp's latest release, and its recipe
+        id: rp
+        env:
+          NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
+          PRO_TAG: ${{ needs.release.outputs.tag }}
+          PRO_DIGEST: ${{ needs.release.outputs.digest }}
+        run: |
+          rp=docker.io/agentrq/agentrq-rp
+          digest=$(docker buildx imagetools inspect "$rp:latest" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          label() {
+            docker buildx imagetools inspect "$rp@$digest" --format '{{json .Image}}' |
+              jq -r --arg l "$1" '(.["linux/amd64"] // .).config.Labels[$l] // ""'
+          }
+          version=$(label org.opencontainers.image.version)
+          revision=$(label org.opencontainers.image.revision)
+          mkdir -p rp-pro
+          docker pull -q --platform linux/amd64 "$rp@$digest" >/dev/null
+          id=$(docker create --platform linux/amd64 "$rp@$digest")
+          found=yes
+          docker cp "$id:/usr/share/agentrq-rp/rp-pro.Dockerfile" rp-pro/Dockerfile || found=no
+          docker rm "$id" >/dev/null
+          if [ "$found" = no ]; then
+            echo "::warning::agentrq-rp $version carries no rp-pro recipe (0.5.0 and later do): no agentrq-rp-pro image for $PRO_TAG."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pro=${PRO_TAG#v}
+          {
+            echo "rp_image=$rp@$digest"
+            echo "rp_version=$version"
+            echo "rp_revision=$revision"
+            echo "pro_image=docker.io/$NAMESPACE/agentrq-pro@$PRO_DIGEST"
+            echo "pro_version=$pro"
+            echo "version=$pro-rp$version"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        if: steps.rp.outputs.skip != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: rp-pro
+          file: rp-pro/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            RP_IMAGE=${{ steps.rp.outputs.rp_image }}
+            RP_VERSION=${{ steps.rp.outputs.rp_version }}
+            RP_REVISION=${{ steps.rp.outputs.rp_revision }}
+            PRO_IMAGE=${{ steps.rp.outputs.pro_image }}
+            PRO_VERSION=${{ steps.rp.outputs.pro_version }}
+            VERSION=${{ steps.rp.outputs.version }}
+            CREATED=${{ steps.rp.outputs.created }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:${{ steps.rp.outputs.version }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:${{ steps.rp.outputs.pro_version }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:latest
+
+      - name: Say what shipped
+        if: steps.rp.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.rp.outputs.version }}
+          RP_IMAGE: ${{ steps.rp.outputs.rp_image }}
+          PRO_IMAGE: ${{ steps.rp.outputs.pro_image }}
+        run: |
+          echo "agentrq-rp-pro:$VERSION (and latest): $PRO_IMAGE with $RP_IMAGE" >> "$GITHUB_STEP_SUMMARY"
