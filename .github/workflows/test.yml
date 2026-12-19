@@ -31,6 +31,22 @@ jobs:
       - name: Check the agentrq pin
         run: sh scripts/pinned-release.sh
 
+  deploy:
+    name: Deploy kit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The scripts a server runs, and the files setup.sh writes in every
+      # layout. The end-to-end run (deploy/test/e2e.sh) needs privileged
+      # containers and a licence key, so it is run by hand.
+      - name: shellcheck
+        run: shellcheck -x deploy/*.sh deploy/test/*.sh
+
+      - name: setup.sh in every layout
+        run: deploy/test/render-test.sh
+
   test:
     name: Test and build
     runs-on: ubuntu-latest

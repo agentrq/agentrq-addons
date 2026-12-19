@@ -17,6 +17,8 @@ on:
       - '**/qa/**'
       - '**/*_test.go'
       - '**/test/**'
+      # The server deployment kit: scripts a server runs, never in the image.
+      - 'deploy/**'
   workflow_dispatch:
     inputs:
       bump:

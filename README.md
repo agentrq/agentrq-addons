@@ -34,6 +34,11 @@ without it, and its log says why.
 To run several instances as one server, behind the cluster proxy, see
 [Cluster mode](docs/CLUSTER-MODE.md).
 
+To run it behind the agentrq-rp proxy, in the one `agentrq-rp-pro` image, on
+a server that one script sets up (TLS from Let's Encrypt, an encrypted
+volume, and an optional hot standby or an external database), see
+[deploy/README.md](deploy/README.md).
+
 ## AgentRQ
 
 `agentrq/` is [agentrq/agentrq](https://github.com/agentrq/agentrq) as a

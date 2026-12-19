@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#
+# setup.sh --render in every mode, as any user, with no Docker daemon: the
+# files it writes, what it refuses, and that compose reads the result
+# (docker compose config, when the compose plugin is here).
+#
+#   deploy/test/render-test.sh
+
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+SETUP=$HERE/setup.sh
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+fails=0
+pass() { printf 'PASS %s\n' "$*"; }
+fail() {
+	printf 'FAIL %s\n' "$*"
+	fails=$((fails + 1))
+}
+check() { # check NAME COMMAND...
+	local name=$1
+	shift
+	if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name"; fi
+}
+refuses() { # refuses NAME PATTERN COMMAND...: it fails, saying PATTERN
+	local name=$1 pat=$2 out
+	shift 2
+	if out=$("$@" 2>&1); then
+		fail "$name: it did not refuse"
+	elif grep -q -- "$pat" <<<"$out"; then
+		pass "$name"
+	else
+		fail "$name: said $out"
+	fi
+}
+kv() { grep -m1 "^$2=" "$1" | cut -d= -f2-; }
+has() { grep -q -- "$2" "$1"; }
+hasnt() { ! grep -q -- "$2" "$1"; }
+mode() { [ "$(stat -c %a "$1")" = "$2" ]; }
+compose_ok() {
+	docker compose version >/dev/null 2>&1 || return 0
+	(cd "$1" && docker compose config -q)
+}
+
+printf 'licence-key-for-tests\n' >"$T/licence.key"
+printf 'AKIATEST\n' >"$T/s3-ak"
+printf 'secret/with+chars=\n' >"$T/s3-sk"
+printf 'extern pass "quoted"\n' >"$T/pg-pw"
+printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n' >"$T/ca.crt"
+common=(--yes --domain example.test --licence-key-file "$T/licence.key"
+	--s3-endpoint https://s3.eu-west-1.amazonaws.com --s3-region eu-west-1 --s3-bucket agentrq-test
+	--s3-access-key-file "$T/s3-ak" --s3-secret-key-file "$T/s3-sk")
+
+# ---- a leader alone
+R=$T/leader
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "leader: setup.sh failed"
+D=$R/deploy
+check "leader: profiles leader,app" test "$(kv "$D/.env" COMPOSE_PROFILES)" = leader,app
+check "leader: compose.yaml alone" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml
+check "leader: no db-publish.yaml" test ! -e "$D/db-publish.yaml"
+check "leader: the database on the volume" test "$(kv "$D/.env" DATA_DIR)" = "$R/data"
+check "leader: the default image" test "$(kv "$D/.env" RP_PRO_IMAGE)" = docker.io/agentrq/agentrq-rp-pro:latest
+check "leader: rp.env names the licence file, never the key" bash -c "grep -qx 'AGENTRQ_RP_LICENSE_KEY_FILE=/run/agentrq/licence.key' '$D/rp.env' && ! grep -rq licence-key-for-tests '$D/rp.env' '$D/pro.env' '$D/cert.env' '$D/.env'"
+check "leader: the licence key in its file" test "$(cat "$D/licence.key")" = licence-key-for-tests
+check "leader: the certificate in the bucket" has "$D/rp.env" '^AGENTRQ_RP_CERT_SOURCE=s3://agentrq-test$'
+check "leader: AWS S3 is virtual-hosted" has "$D/rp.env" '^AGENTRQ_RP_S3_PATH_STYLE=false$'
+check "leader: the S3 secret as given" test "$(kv "$D/pro.env" AGENTRQ_S3_SECRET_ACCESS_KEY)" = 'secret/with+chars='
+check "leader: rp.env has no seeds or upstream" bash -c "! grep -q 'SEEDS\|UPSTREAM\|SIDECAR' '$D/rp.env'"
+check "leader: pro.env has no proxy variable" hasnt "$D/pro.env" '^AGENTRQ_RP_'
+for v in PORT AGENTRQ_CLUSTER_ENABLED AGENTRQ_SSL_ENABLED AGENTRQ_TRUSTED_PROXIES AGENTRQ_DOMAIN AGENTRQ_INTERNAL_ADDR; do
+	check "leader: pro.env leaves $v to the proxy" hasnt "$D/pro.env" "^$v="
+done
+check "leader: pro.env reaches db" test "$(kv "$D/pro.env" AGENTRQ_POSTGRES_HOST)" = db
+check "leader: the base URL" test "$(kv "$D/pro.env" AGENTRQ_BASE_URL)" = https://app.example.test
+check "leader: every store in S3" bash -c "[ \$(grep -c '_STORAGE=s3\$' '$D/pro.env') = 4 ]"
+check "leader: WORKSPACE_TOKEN_KEY is 32 bytes" test "$(kv "$D/secrets.env" WORKSPACE_TOKEN_KEY | tr -d '\n' | wc -c)" = 32
+check "leader: the Prometheus token is 32 characters, as the proxy takes" test "$(kv "$D/secrets.env" PROMETHEUS_TOKEN | tr -d '\n' | wc -c)" = 32
+check "leader: one Prometheus token for both" test "$(kv "$D/rp.env" AGENTRQ_PROMETHEUS_TOKEN)" = "$(kv "$D/secrets.env" PROMETHEUS_TOKEN)"
+check "leader: pro.env carries the secrets.env key" test "$(kv "$D/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = "$(kv "$D/secrets.env" WORKSPACE_TOKEN_KEY)"
+check "leader: the database password matches" test "$(kv "$D/pro.env" AGENTRQ_POSTGRES_PASSWORD)" = "$(kv "$D/postgres.env" POSTGRES_PASSWORD)"
+check "leader: no pro licence by default" hasnt "$D/pro.env" '^AGENTRQ_LICENSE_'
+check "leader: Let's Encrypt by default" has "$D/cert.env" '^AGENTRQ_RP_ACME_DIRECTORY=https://acme-v02.api.letsencrypt.org/directory$'
+check "leader: admin@ the domain" has "$D/cert.env" '^AGENTRQ_RP_ACME_EMAIL=admin@example.test$'
+check "leader: no test CA" hasnt "$D/cert.env" ACME_CA_CERTS
+for f in secrets.env setup.env rp.env pro.env cert.env postgres.env; do
+	check "leader: $f is 0600" mode "$D/$f" 600
+done
+check "leader: licence.key is 0640" mode "$D/licence.key" 640
+check "leader: Postgres reaches its folder" mode "$D/pg" 755
+check "leader: its certificate readable, its key not" bash -c "[ \$(stat -c %a '$D/pg/server.crt') = 644 ] && [ \$(stat -c %a '$D/pg/pg_hba.conf') = 644 ]"
+check "leader: no replication in pg_hba" hasnt "$D/pg/pg_hba.conf" replication
+check "leader: agentrq on the bridge only" has "$D/pg/pg_hba.conf" '^host *all *agentrq *samenet *scram-sha-256$'
+check "leader: the server's key and certificate" bash -c "openssl x509 -noout -in '$D/pg/server.crt' && [ \$(stat -c %a '$D/pg/server.key') = 600 ]"
+check "leader: compose reads it" compose_ok "$D"
+secrets1=$(cat "$D/secrets.env")
+crt1=$(cat "$D/pg/server.crt")
+# Again, with no answer: the last ones, and the same secrets.
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "leader: a second run failed"
+check "leader again: the secrets kept" test "$(cat "$D/secrets.env")" = "$secrets1"
+check "leader again: the certificate kept" test "$(cat "$D/pg/server.crt")" = "$crt1"
+check "leader again: the answers kept" test "$(kv "$D/setup.env" DOMAIN)" = example.test
+
+# ---- a leader with a follower
+R=$T/leader2
+"$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 \
+	--acme-directory https://pebble.test/dir --acme-ca-certs "$T/ca.crt" --s3-path-style on \
+	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>&1 || fail "leader2: setup.sh failed"
+D=$R/deploy
+check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml
+check "leader2: published on the private address only" has "$D/db-publish.yaml" '"10.0.0.11:5432:5432"'
+check "leader2: the follower alone may replicate, over TLS" has "$D/pg/pg_hba.conf" '^hostssl *replication *replicator *10.0.0.12/32 *scram-sha-256$'
+check "leader2: the test CA" bash -c "grep -q '^AGENTRQ_RP_ACME_CA_CERTS=/run/agentrq/acme-ca.pem$' '$D/cert.env' && cmp -s '$D/acme-ca.pem' '$T/ca.crt'"
+check "leader2: path-style on" has "$D/rp.env" '^AGENTRQ_RP_S3_PATH_STYLE=true$'
+check "leader2: agentrq-pro's licence" bash -c "grep -q '^AGENTRQ_LICENSE_EDITION=business$' '$D/pro.env' && grep -q '^AGENTRQ_LICENSE_KEY=AKIATEST$' '$D/pro.env'"
+check "leader2: compose reads it" compose_ok "$D"
+refuses "follower-bundle refuses a terminal" "write it to a file" script -qec "$D/ctl.sh follower-bundle" /dev/null
+"$D/ctl.sh" follower-bundle >"$T/bundle" 2>/dev/null || fail "leader2: follower-bundle failed"
+refuses "a leader without a follower makes no bundle" "follower-addr first" "$T/leader/deploy/ctl.sh" follower-bundle
+
+# ---- the follower, from the bundle
+R=$T/follower
+refuses "follower: the address the leader admits" "admits a follower at 10.0.0.12" \
+	"$SETUP" --render "$R" --yes --join-bundle-file "$T/bundle" --addr 10.0.0.13
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/bundle" --addr 10.0.0.12 </dev/null >/dev/null 2>&1 || fail "follower: setup.sh failed"
+D=$R/deploy
+check "follower: the database alone, until promoted" test "$(kv "$D/.env" COMPOSE_PROFILES)" = follower
+check "follower: the leader's secrets" test "$(cat "$D/secrets.env")" = "$(cat "$T/leader2/deploy/secrets.env")"
+check "follower: the leader's answers" bash -c "[ \"\$(grep '^DOMAIN=' '$D/setup.env')\" = 'DOMAIN=example.test' ] && grep -q '^ACME_DIRECTORY=https://pebble.test/dir$' '$D/setup.env'"
+check "follower: the leader's licence" cmp -s "$D/licence.key" "$T/leader2/deploy/licence.key"
+check "follower: the leader's certificate to check" cmp -s "$D/pg/leader.crt" "$T/leader2/deploy/pg/server.crt"
+check "follower: a certificate of its own" bash -c "! cmp -s '$D/pg/server.crt' '$T/leader2/deploy/pg/server.crt'"
+check "follower: the leader from the bundle" test "$(kv "$D/postgres.env" LEADER)" = 10.0.0.11
+check "follower: the replication password" test "$(kv "$D/postgres.env" REPLICATION_PASSWORD)" = "$(kv "$T/leader2/deploy/secrets.env" REPLICATION_PASSWORD)"
+check "follower: its entrypoint" test -s "$D/pg/follower-entrypoint.sh"
+check "follower: never published" test ! -e "$D/db-publish.yaml"
+check "follower: compose reads it" compose_ok "$D"
+refuses "follower: promote is not the leader's" "promote is a follower's" "$T/leader/deploy/ctl.sh" promote
+
+# ---- an external database
+R=$T/external
+"$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test --postgres-port 6432 \
+	--postgres-user app_user --postgres-db app_db --postgres-password-file "$T/pg-pw" </dev/null >/dev/null 2>&1 ||
+	fail "external: setup.sh failed"
+D=$R/deploy
+check "external: the image alone" test "$(kv "$D/.env" COMPOSE_PROFILES)" = app
+check "external: straight to it" bash -c "grep -q '^AGENTRQ_POSTGRES_HOST=pg.internal.test$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_PORT=6432$' '$D/pro.env'"
+check "external: its user, database and password" bash -c "grep -q '^AGENTRQ_POSTGRES_USER=app_user$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_DBNAME=app_db$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_PASSWORD=extern pass \"quoted\"$' '$D/pro.env'"
+check "external: no Postgres here" test ! -e "$D/postgres.env"
+check "external: compose reads it" compose_ok "$D"
+
+# ---- an external database over TLS
+R=$T/external-tls
+"$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test \
+	--postgres-password-file "$T/pg-pw" --postgres-tls verify-full --postgres-ca-file "$T/ca.crt" </dev/null >/dev/null 2>&1 ||
+	fail "external-tls: setup.sh failed"
+D=$R/deploy
+check "external-tls: the pooler too" test "$(kv "$D/.env" COMPOSE_PROFILES)" = dbtls,app
+check "external-tls: agentrq-pro reaches the pooler" test "$(kv "$D/pro.env" AGENTRQ_POSTGRES_HOST)" = db
+check "external-tls: the pooler checks the database" bash -c "grep -q '^server_tls_sslmode = verify-full$' '$D/pgbouncer/pgbouncer.ini' && grep -q '^server_tls_ca_file = /etc/agentrq/pgbouncer/ca.crt$' '$D/pgbouncer/pgbouncer.ini' && cmp -s '$D/pgbouncer/ca.crt' '$T/ca.crt'"
+check "external-tls: the database by name" has "$D/pgbouncer/pgbouncer.ini" '^agentrq = host=pg.internal.test port=5432 dbname=agentrq$'
+check "external-tls: the pooler's password, quoted" test "$(cat "$D/pgbouncer/userlist.txt")" = '"agentrq" "extern pass ""quoted"""'
+check "external-tls: userlist.txt is 0600" mode "$D/pgbouncer/userlist.txt" 600
+check "external-tls: compose reads it" compose_ok "$D"
+
+# ---- secrets from an existing deployment, and a region
+printf 'JWT_SECRET=jwt-from-before\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN=root-from-before\n' >"$T/import.env"
+R=$T/import
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/import.env" --region eu --region-home no </dev/null >/dev/null 2>&1 || fail "import: setup.sh failed"
+D=$R/deploy
+check "import: the JWT secret kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = jwt-from-before
+check "import: the workspace key kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = 0123456789abcdef0123456789abcdef
+check "import: the region" bash -c "grep -q '^AGENTRQ_RP_REGION=eu$' '$D/rp.env' && grep -q '^AGENTRQ_RP_REGION_HOME=false$' '$D/rp.env'"
+check "import: no base URL with a region" hasnt "$D/pro.env" AGENTRQ_BASE_URL
+printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=short\n' >"$T/bad-import.env"
+printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nPROMETHEUS_TOKEN=tooshort\n' >"$T/bad-token.env"
+
+# ---- what it refuses
+refuses "no domain with --yes" "--domain is needed" "$SETUP" --render "$T/x1" --yes
+refuses "an unknown option" "unknown option --colour" "$SETUP" --render "$T/x2" --colour red
+refuses "a workspace key of another length" "must be 32 bytes" "$SETUP" --render "$T/x3" "${common[@]}" --import-secrets "$T/bad-import.env"
+refuses "a Prometheus token of another length" "PROMETHEUS_TOKEN must be 32" "$SETUP" --render "$T/x11" "${common[@]}" --import-secrets "$T/bad-token.env"
+refuses "verify-full without a CA" "postgres-ca-file is needed" "$SETUP" --render "$T/x4" "${common[@]}" --db external --postgres-host h --postgres-password-file "$T/pg-pw" --postgres-tls verify-full
+refuses "no licence key" "licence-key-file is needed" "$SETUP" --render "$T/x5" --yes --domain example.test --s3-endpoint https://s3.test --s3-bucket b --s3-access-key-file "$T/s3-ak" --s3-secret-key-file "$T/s3-sk"
+refuses "no S3 keys" "S3 keys are needed" "$SETUP" --render "$T/x6" --yes --domain example.test --s3-endpoint https://s3.test --s3-bucket b --licence-key-file "$T/licence.key"
+refuses "a follower without a bundle" "needs --join-bundle-file" "$SETUP" --render "$T/x7" "${common[@]}" --db follower --leader 10.0.0.1 --addr 10.0.0.2
+refuses "a pro licence without its edition" "pro-licence-edition is needed" "$SETUP" --render "$T/x8" "${common[@]}" --pro-licence-key-file "$T/s3-ak"
+refuses "a domain in capitals" "lowercase DNS name" "$SETUP" --render "$T/x9" "${common[@]}" --domain Example.test
+refuses "not a bundle" "not a bundle" "$SETUP" --render "$T/x10" --yes --join-bundle-file "$T/ca.crt"
+refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETUP" --yes
+
+echo
+if [ "$fails" -gt 0 ]; then
+	echo "render-test: $fails failed"
+	exit 1
+fi
+echo "render-test: all passed"
