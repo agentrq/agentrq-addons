@@ -1,0 +1,185 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+# One host of an agentrq-rp-pro deployment: one agentrq-rp-pro container
+# (the agentrq-rp proxy with one agentrq-pro beside it, on loopback), the
+# certificate renewer from the same image, and the database this host keeps,
+# if any: a Postgres leader, a Postgres follower of a leader on another host,
+# or none, with an external database (through a TLS pooler when it needs TLS).
+#
+# setup.sh writes every file this reads into its folder (.env, *.env, pg/,
+# pgbouncer/, licence.key, acme-ca.pem) and runs it; ctl.sh runs it after.
+# Never by hand on a fresh host. In .env, COMPOSE_PROFILES says what runs
+# here: app (the image and its renewer), leader, follower, dbtls; and
+# COMPOSE_FILE adds db-publish.yaml on a leader with a follower.
+#
+# The database is `db` on the bridge whatever runs it, so agentrq-pro's
+# settings never change, even when a follower is promoted.
+
+name: ${COMPOSE_PROJECT_NAME:-agentrq}
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 50m
+      max-file: "5"
+
+x-nofile: &nofile
+  ulimits:
+    nofile:
+      soft: 262144
+      hard: 262144
+
+x-postgres: &postgres
+  image: ${POSTGRES_IMAGE:?run setup.sh}
+  restart: unless-stopped
+  <<: *logging
+  shm_size: 256m
+  stop_grace_period: 60s
+  env_file:
+    - path: postgres.env
+  volumes:
+    - type: bind
+      source: ${DATA_DIR:?run setup.sh}/postgres
+      target: /var/lib/postgresql
+    - type: bind
+      source: ./pg
+      target: /etc/agentrq/postgres
+      read_only: true
+  # Never published, but when a follower replicates from here: then
+  # db-publish.yaml, which setup.sh writes, publishes it on this host's
+  # private address, and pg_hba.conf admits that follower alone, over TLS.
+  healthcheck:
+    # Over TCP: while the image initialises a new database it serves on its
+    # socket alone.
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "agentrq"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+    start_period: 120s
+  networks:
+    data:
+      aliases: [db]
+
+services:
+  # The database leader, here.
+  postgres:
+    <<: *postgres
+    profiles: [leader]
+    command: &postgres-command
+      - postgres
+      - -c
+      - hba_file=/etc/agentrq/postgres/pg_hba.conf
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/agentrq/postgres/server.crt
+      - -c
+      - ssl_key_file=/etc/agentrq/postgres/server.key
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - max_connections=500
+      - -c
+      - wal_keep_size=2GB
+
+  # A follower of the leader on another host: it copies the leader once
+  # (pg_basebackup), then streams from it, over TLS checked against the
+  # leader's certificate. ctl.sh promote makes it a leader.
+  postgres-follower:
+    <<: *postgres
+    profiles: [follower]
+    entrypoint: ["/bin/sh", "/etc/agentrq/postgres/follower-entrypoint.sh"]
+    command: *postgres-command
+
+  # The way to an external database that needs TLS: agentrq always
+  # connects with sslmode=disable, so it reaches this pooler on the bridge,
+  # and the pooler reaches the database over TLS. Session pooling: agentrq
+  # LISTENs on its connections.
+  db-tls:
+    image: ${PGBOUNCER_IMAGE:?run setup.sh}
+    profiles: [dbtls]
+    restart: unless-stopped
+    <<: [*logging, *nofile]
+    entrypoint: ["/usr/bin/pgbouncer"]
+    command: ["/etc/agentrq/pgbouncer/pgbouncer.ini"]
+    volumes:
+      - type: bind
+        source: ./pgbouncer
+        target: /etc/agentrq/pgbouncer
+        read_only: true
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5432"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      data:
+        aliases: [db]
+
+  # The agentrq-rp proxy, PID 1, with agentrq-pro as its child on loopback.
+  # Only the proxy's ports are published; agentrq-pro's never are. Its
+  # image's HEALTHCHECK is `agentrq-rp health`.
+  app:
+    image: ${RP_PRO_IMAGE:?run setup.sh}
+    profiles: [app]
+    restart: unless-stopped
+    <<: [*logging, *nofile]
+    env_file:
+      - path: rp.env
+      - path: pro.env
+    # The image runs as nobody: binding 80 and 443 inside its own network
+    # namespace needs no capability with this.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    ports:
+      - "${PUBLIC_BIND:-0.0.0.0}:443:443"
+      - "${PUBLIC_BIND:-0.0.0.0}:80:80"
+    # The proxy drains (about 35 s), then agentrq-pro stops (about 15 s).
+    stop_grace_period: 75s
+    tmpfs:
+      - /_storage:uid=65534,gid=65534
+    volumes:
+      - type: bind
+        source: ./licence.key
+        target: /run/agentrq/licence.key
+        read_only: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      postgres-follower:
+        condition: service_healthy
+        required: false
+      db-tls:
+        condition: service_healthy
+        required: false
+    networks: [data]
+
+  # The certificate's one renewer: it obtains and renews it in the bucket,
+  # where the proxy reads it and answers the CA's HTTP-01 challenges from.
+  # It starts no agentrq-pro.
+  cert:
+    image: ${RP_PRO_IMAGE:?run setup.sh}
+    profiles: [app]
+    restart: unless-stopped
+    <<: *logging
+    command: ["cert"]
+    env_file:
+      - path: rp.env
+      - path: cert.env
+    volumes:
+      - type: bind
+        source: ./licence.key
+        target: /run/agentrq/licence.key
+        read_only: true
+      - type: bind
+        source: ./acme-ca.pem
+        target: /run/agentrq/acme-ca.pem
+        read_only: true
+    networks: [data]
+
+networks:
+  data: {}
